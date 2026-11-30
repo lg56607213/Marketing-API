@@ -85,11 +85,25 @@ public class AdSyncScheduler {
         } catch (Exception e) {
             log.error("브리핑 생성 실패: 계정 {} {}", label, e.getMessage());
         }
-        // 마지막으로 대표에게 아침 보고 메일을 보낸다. 브리핑과 자동 운영 결과가 메일에 들어간다.
-        try {
-            dailyReportService.sendIfDue(id);
-        } catch (Exception e) {
-            log.error("보고 메일 발송 실패: 계정 {} {}", label, e.getMessage());
+    }
+
+    /**
+     * 아침 보고 메일. 새벽 수집 · 자동 운영 · 브리핑이 끝난 뒤 출근해 읽는 시간에 보낸다(기본 10시).
+     * 하루 한 번만 보낸다(lastSentOn).
+     */
+    @Scheduled(cron = "${app.report.send-cron:0 0 10 * * *}", zone = "Asia/Seoul")
+    public void sendReports() {
+        for (AdAccount account : accountRepository.findAll()) {
+            if (account.isStub() || !account.hasCredentials()) {
+                continue;
+            }
+            SystemTask.runFor(account.getId(), () -> {
+                try {
+                    dailyReportService.sendIfDue(account.getId());
+                } catch (Exception e) {
+                    log.error("보고 메일 발송 실패: 계정 {}({}) {}", account.getName(), account.getId(), e.getMessage());
+                }
+            });
         }
     }
 }

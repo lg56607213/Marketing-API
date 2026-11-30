@@ -56,6 +56,8 @@ public class DailyReportService {
     private final BriefingService briefingService;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate tx;
+    private final com.marketingagent.domain.ads.AdGroupRepository groupRepository;
+    private final com.marketingagent.domain.ads.AdCampaignRepository campaignRepository;
 
     @Value("${app.public-url:https://marketagent.co.kr}")
     private String publicUrl;
@@ -64,7 +66,11 @@ public class DailyReportService {
             AdAccountService accountService, KeywordStatDailyRepository statRepository,
             AdKeywordRepository keywordRepository, AutopilotRunRepository runRepository,
             AutopilotService autopilotService, BriefingService briefingService, ObjectMapper objectMapper,
-            PlatformTransactionManager transactionManager) {
+            PlatformTransactionManager transactionManager,
+            com.marketingagent.domain.ads.AdGroupRepository groupRepository,
+            com.marketingagent.domain.ads.AdCampaignRepository campaignRepository) {
+        this.groupRepository = groupRepository;
+        this.campaignRepository = campaignRepository;
         this.settingsRepository = settingsRepository;
         this.mailer = mailer;
         this.accountService = accountService;
@@ -165,13 +171,77 @@ public class DailyReportService {
     record KeywordLine(String keyword, long clk, long cost, long conv) {}
 
     /**
+     * 캠페인(사업)별 실적과 진단. 한 광고 계정에 여러 사업(예: 렌트 · 화물)이 같이 있을 때 따로 본다.
+     *
+     * @param breakEvenCpa 문의 1건에 써도 되는 최대 금액. 모르면 null
+     */
+    record CampaignLine(String name, Numbers yesterday, Numbers last7, Numbers last30, Long breakEvenCpa,
+                        List<String> diagnosis, List<KeywordLine> keywords7) {}
+
+    /** 키워드별 집계를 캠페인 이름으로 묶는다. 캠페인을 모르는 키워드는 "기타"로 둔다. */
+    static Map<String, Numbers> groupBy(List<KeywordAggregate> rows, Map<String, String> campaignOfKeyword) {
+        Map<String, long[]> acc = new LinkedHashMap<>();
+        for (KeywordAggregate r : rows) {
+            long[] a = acc.computeIfAbsent(campaignOfKeyword.getOrDefault(r.nccKeywordId(), "기타"), k -> new long[4]);
+            a[0] += nz(r.impCnt());
+            a[1] += nz(r.clkCnt());
+            a[2] += nz(r.salesAmt());
+            a[3] += nz(r.ccnt());
+        }
+        Map<String, Numbers> out = new LinkedHashMap<>();
+        acc.forEach((k, a) -> out.put(k, new Numbers(a[0], a[1], a[2], a[3])));
+        return out;
+    }
+
+    /**
+     * 숫자로 말할 수 있는 것만 말한다. 상담형 광고의 문의 전환율은 보통 클릭의 2~5% 라서
+     * 클릭이 충분히 쌓였는데 0건이면 경고한다.
+     */
+    static List<String> diagnose(Numbers last7, Numbers last30, Long breakEvenCpa, List<KeywordLine> keywords7) {
+        List<String> d = new ArrayList<>();
+        if (last30.clk() == 0) {
+            d.add(last30.imp() == 0 ? "최근 30일 노출이 없습니다. 캠페인 · 광고그룹이 꺼져 있거나 입찰가가 낮아 광고가 나가지 않습니다."
+                    : String.format("최근 30일 노출 %,d회에 클릭이 없습니다. 광고 문구가 검색한 사람의 관심과 맞지 않거나 순위가 낮습니다.", last30.imp()));
+            return d;
+        }
+        if (last30.conv() == 0) {
+            long low = Math.max(1, Math.round(last30.clk() * 0.02));
+            long high = Math.max(1, Math.round(last30.clk() * 0.05));
+            if (last30.clk() >= 40) {
+                d.add(String.format("🚨 최근 30일 클릭 %,d회 · 광고비 %,d원인데 네이버에 잡힌 문의(전환)가 0건입니다. 상담형 광고는 보통 클릭의 2~5%%가 문의로 이어져 %,d~%,d건은 나와야 합니다.",
+                        last30.clk(), last30.cost(), low, high));
+                d.add("확인할 것: ① 실제 전화 · 카톡 문의가 있었는지 (있었다면 전환 추적 문제) ② 검색한 사람이 찾는 것과 우리 상품이 맞는지 ③ 광고를 누르면 도착하는 페이지에 가격 · 조건 · 문의 버튼이 바로 보이는지");
+            } else {
+                d.add(String.format("최근 30일 클릭 %,d회로 아직 적습니다. 문의 1건을 기대하려면 보통 20~50회 클릭이 필요해 지금 판단하기는 이릅니다.", last30.clk()));
+            }
+        } else {
+            long cpa = last30.cost() / last30.conv();
+            if (breakEvenCpa != null && breakEvenCpa > 0) {
+                d.add(cpa <= breakEvenCpa
+                        ? String.format("최근 30일 문의 %,d건, 1건당 %,d원으로 손익분기(%,d원) 안입니다. 광고비를 늘려도 됩니다.", last30.conv(), cpa, breakEvenCpa)
+                        : String.format("⚠️ 최근 30일 문의 %,d건, 1건당 %,d원으로 손익분기(%,d원)를 넘습니다. 문의 없는 키워드부터 줄여야 합니다.", last30.conv(), cpa, breakEvenCpa));
+            } else {
+                d.add(String.format("최근 30일 문의 %,d건, 1건당 %,d원입니다.", last30.conv(), cpa));
+            }
+        }
+        if (last7.cost() > 0) {
+            keywords7.stream().filter(k -> k.conv() == 0 && k.cost() * 100 >= last7.cost() * 30L)
+                    .findFirst()
+                    .ifPresent(k -> d.add(String.format("최근 7일 광고비의 %d%%(%,d원 · 클릭 %,d회)가 '%s' 한 키워드에 몰렸는데 문의가 없습니다. 이 검색어로 찾는 사람이 우리 상품을 원하는지 먼저 보세요.",
+                            Math.round(k.cost() * 100.0 / last7.cost()), k.cost(), k.clk(), k.keyword())));
+        }
+        return d;
+    }
+
+    /**
      * @param balance  비즈머니 잔액. 모르면 -1
      * @param daysLeft 잔액으로 버틸 수 있는 날수. 계산할 수 없으면 null
      */
     record DailyReport(String accountName, LocalDate day, Numbers yesterday, Numbers base, long balance,
                        long avgDailySpend, Integer daysLeft, long monthSpent, long monthCap, long projectedMonth,
                        String verdict, String verdictReason, List<String> todos, String autopilotSummary,
-                       List<Action> autopilotActions, boolean recordOnly, List<KeywordLine> topKeywords) {}
+                       List<Action> autopilotActions, boolean recordOnly, List<KeywordLine> topKeywords,
+                       List<CampaignLine> campaigns) {}
 
     DailyReport build(Long accountId) {
         AccountScope scope = accountService.scope(accountId);
@@ -232,10 +302,51 @@ public class DailyReportService {
                         nz(r.salesAmt()), nz(r.ccnt())))
                 .toList();
 
+        List<CampaignLine> campaigns = campaigns(scope.id(), day, names);
+
         return new DailyReport(scope.account().getName(), day, yesterday, base, balance, avgDailySpend, daysLeft,
                 monthSpent, monthCap, projectedMonth, verdict, briefing == null ? null : briefing.verdictReason(),
                 todos, summaries.isEmpty() ? "어제부터 지금까지 자동 운영이 바꾼 것은 없습니다." : String.join(", ", summaries),
-                actions.size() > 20 ? actions.subList(actions.size() - 20, actions.size()) : actions, recordOnly, top);
+                actions.size() > 20 ? actions.subList(actions.size() - 20, actions.size()) : actions, recordOnly, top,
+                campaigns);
+    }
+
+    private List<CampaignLine> campaigns(Long accountId, LocalDate day, Map<String, String> keywordNames) {
+        Map<String, String> campaignName = new HashMap<>();
+        Map<String, Long> breakEven = new HashMap<>();
+        campaignRepository.findByAdAccountIdOrderByNameAsc(accountId).forEach(c -> {
+            campaignName.put(c.getNccCampaignId(), c.getName());
+            breakEven.put(c.getName(), c.getBreakEvenCpa());
+        });
+        Map<String, String> campaignOfGroup = new HashMap<>();
+        groupRepository.findByAdAccountIdOrderByNameAsc(accountId)
+                .forEach(g -> campaignOfGroup.put(g.getNccAdgroupId(), campaignName.getOrDefault(g.getNccCampaignId(), "기타")));
+        Map<String, String> campaignOfKeyword = new HashMap<>();
+        keywordRepository.findByAdAccountId(accountId)
+                .forEach(k -> campaignOfKeyword.put(k.getNccKeywordId(), campaignOfGroup.getOrDefault(k.getNccAdgroupId(), "기타")));
+
+        List<KeywordAggregate> rows7 = statRepository.aggregateByKeyword(accountId, day.minusDays(6), day);
+        Map<String, Numbers> y = groupBy(statRepository.aggregateByKeyword(accountId, day, day), campaignOfKeyword);
+        Map<String, Numbers> w = groupBy(rows7, campaignOfKeyword);
+        Map<String, Numbers> m = groupBy(statRepository.aggregateByKeyword(accountId, day.minusDays(29), day), campaignOfKeyword);
+        Numbers zero = new Numbers(0, 0, 0, 0);
+        List<CampaignLine> out = new ArrayList<>();
+        for (String name : m.keySet()) {
+            List<KeywordLine> kws = rows7.stream()
+                    .filter(r -> name.equals(campaignOfKeyword.getOrDefault(r.nccKeywordId(), "기타")))
+                    .filter(r -> nz(r.salesAmt()) > 0 || nz(r.clkCnt()) > 0)
+                    .sorted(Comparator.comparingLong((KeywordAggregate r) -> nz(r.salesAmt())).reversed())
+                    .limit(5)
+                    .map(r -> new KeywordLine(keywordNames.getOrDefault(r.nccKeywordId(), r.nccKeywordId()), nz(r.clkCnt()),
+                            nz(r.salesAmt()), nz(r.ccnt())))
+                    .toList();
+            Numbers last7 = w.getOrDefault(name, zero);
+            Numbers last30 = m.get(name);
+            out.add(new CampaignLine(name, y.getOrDefault(name, zero), last7, last30, breakEven.get(name),
+                    diagnose(last7, last30, breakEven.get(name), kws), kws));
+        }
+        out.sort(Comparator.comparingLong((CampaignLine c) -> c.last30().cost()).reversed());
+        return out;
     }
 
     /** 대표가 오늘 해야 할 일. 급한 것부터. */
@@ -306,6 +417,36 @@ public class DailyReportService {
         row(h, "전환당 비용", y.conv() == 0 ? "-" : won(y.cpa()), b.conv() == 0 ? "-" : won(b.cpa()));
         h.append("</table></div>");
 
+        for (CampaignLine c : r.campaigns()) {
+            h.append(card("사업별 분석 · " + c.name()));
+            h.append("<ul style=\"margin:0 0 10px;padding-left:18px;line-height:1.6;font-size:14px;\">");
+            c.diagnosis().forEach(t -> h.append("<li style=\"margin-bottom:6px;\">").append(esc(t)).append("</li>"));
+            h.append("</ul>");
+            h.append("<table role=\"presentation\" style=\"width:100%;border-collapse:collapse;font-size:13px;\">")
+                    .append("<tr style=\"color:#6b7280;\"><td></td><td style=\"text-align:right;\">어제</td>")
+                    .append("<td style=\"text-align:right;\">7일</td><td style=\"text-align:right;\">30일</td></tr>");
+            periodRow(h, "광고비", won(c.yesterday().cost()), won(c.last7().cost()), won(c.last30().cost()));
+            periodRow(h, "노출", num(c.yesterday().imp()), num(c.last7().imp()), num(c.last30().imp()));
+            periodRow(h, "클릭", num(c.yesterday().clk()), num(c.last7().clk()), num(c.last30().clk()));
+            periodRow(h, "클릭률", pct(c.yesterday().ctr()), pct(c.last7().ctr()), pct(c.last30().ctr()));
+            periodRow(h, "클릭당 비용", won(c.yesterday().cpc()), won(c.last7().cpc()), won(c.last30().cpc()));
+            periodRow(h, "문의(전환)", num(c.yesterday().conv()), num(c.last7().conv()), num(c.last30().conv()));
+            h.append("</table>");
+            if (!c.keywords7().isEmpty()) {
+                h.append("<p style=\"margin:12px 0 4px;font-size:13px;color:#6b7280;\">최근 7일 광고비를 많이 쓴 키워드</p>")
+                        .append("<table role=\"presentation\" style=\"width:100%;border-collapse:collapse;font-size:13px;\">");
+                for (KeywordLine k : c.keywords7()) {
+                    h.append("<tr><td style=\"padding:5px 0;border-top:1px solid #eef0f3;\">").append(esc(k.keyword()))
+                            .append("</td><td style=\"text-align:right;border-top:1px solid #eef0f3;\">클릭 ").append(num(k.clk()))
+                            .append("</td><td style=\"text-align:right;border-top:1px solid #eef0f3;\">").append(won(k.cost()))
+                            .append("</td><td style=\"text-align:right;border-top:1px solid #eef0f3;\">문의 ").append(num(k.conv()))
+                            .append("</td></tr>");
+                }
+                h.append("</table>");
+            }
+            h.append("</div>");
+        }
+
         h.append(card("광고비 잔액과 이번 달 지출"));
         h.append("<table role=\"presentation\" style=\"width:100%;border-collapse:collapse;font-size:14px;\">");
         row(h, "남은 광고비(비즈머니)", r.balance() >= 0 ? won(r.balance()) : "확인 못함", null);
@@ -356,6 +497,13 @@ public class DailyReportService {
     private static String card(String title) {
         return "<div style=\"background:#fff;border-radius:10px;padding:16px;margin-bottom:12px;\">"
                 + "<h2 style=\"margin:0 0 10px;font-size:15px;\">" + esc(title) + "</h2>";
+    }
+
+    private static void periodRow(StringBuilder h, String label, String a, String b, String c) {
+        String td = "<td style=\"padding:5px 0;border-top:1px solid #eef0f3;text-align:right;\">";
+        h.append("<tr><td style=\"padding:5px 0;border-top:1px solid #eef0f3;color:#4b5563;\">").append(esc(label)).append("</td>")
+                .append(td).append(esc(a)).append("</td>").append(td).append(esc(b)).append("</td>")
+                .append(td).append("<b>").append(esc(c)).append("</b></td></tr>");
     }
 
     private static void row(StringBuilder h, String label, String value, String compare) {
