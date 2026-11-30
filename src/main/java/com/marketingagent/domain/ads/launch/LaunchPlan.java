@@ -21,6 +21,8 @@ import java.util.List;
  * @param monthlyBudget 분석에 쓸 한 달 광고비. 없으면 캠페인 하루 예산 × 30
  * @param saveEconomics false 면 캠페인의 손익 기준을 저장하지 않는다(같은 캠페인에 다른 상품 그룹을 더할 때). 기본 true
  * @param prune        false 면 그룹에 있던 키워드 중 추천에 없는 것을 지우지 않는다(기존 그룹용). 기본 true
+ * @param pauseKeywords  이 그룹에 이미 있는 키워드 중 끌 것(돈만 쓰고 고객과 안 맞는 검색어)
+ * @param resumeKeywords 이 그룹에 이미 있는데 꺼져 있는 키워드 중 다시 켤 것
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record LaunchPlan(
@@ -38,7 +40,9 @@ public record LaunchPlan(
         Analysis analysis,
         Long monthlyBudget,
         Boolean prune,
-        Boolean saveEconomics
+        Boolean saveEconomics,
+        List<String> pauseKeywords,
+        List<String> resumeKeywords
 ) {
     /**
      * 키워드를 데이터로 고르는 기준. 있으면 keywords 는 후보로만 쓰고, 넣을 키워드와 입찰가는 분석 결과로 정한다.

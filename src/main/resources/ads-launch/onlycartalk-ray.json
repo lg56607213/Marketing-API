@@ -94,5 +94,9 @@
     "maxCandidates": 60
   },
   "monthlyBudget": 1500000,
-  "prune": true
+  "prune": false,
+  "resumeKeywords": [
+    "레이EV개인회생렌트",
+    "레이렌탈"
+  ]
 }

@@ -1,0 +1,40 @@
+{
+  "accountId": 2,
+  "campaignName": "Onlycartalk",
+  "adgroupName": "저신용 장기렌트",
+  "siteUrl": "https://www.onlycartalk.com",
+  "landingUrl": "https://www.onlycartalk.com/ray",
+  "groupBid": 1000,
+  "breakEvenCpa": 500000,
+  "maxCpc": 6000,
+  "businessNote": null,
+  "saveEconomics": false,
+  "prune": false,
+  "keywords": [
+    "저신용자장기렌트",
+    "저신용장기렌트",
+    "저신용장기렌트카",
+    "저신용렌트카",
+    "저신용자렌트카",
+    "신용불량장기렌트카",
+    "신용불량자장기렌트",
+    "신용불량자렌트카",
+    "신불자장기렌트",
+    "개인회생장기렌트",
+    "개인회생렌트카",
+    "연체자장기렌트",
+    "무보증장기렌트",
+    "보증금없는장기렌트",
+    "보증금없는렌트카"
+  ],
+  "ads": [
+    {
+      "headline": "저신용 장기렌트 레이",
+      "description": "연체·개인회생·신용불량도 상담 가능. 보증금 0원 레이 즉시출고, 카톡 상담"
+    },
+    {
+      "headline": "신용불량 장기렌트",
+      "description": "보증금·선납금 0원 레이 장기렌트. 저신용자 대상 상품, 카톡으로 바로 상담"
+    }
+  ]
+}

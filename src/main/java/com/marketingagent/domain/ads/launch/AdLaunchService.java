@@ -56,6 +56,8 @@ public class AdLaunchService {
     static final String LAUNCH_PREFIX = "[새 광고]";
     static final String TYPE_BID = "입찰가 변경";
     static final String TYPE_DELETE = "키워드 삭제";
+    static final String TYPE_PAUSE = "키워드 중지";
+    static final String TYPE_RESUME = "키워드 재개";
     private static final int TARGET_RANK = 3;
     private static final int HEADLINE_MAX = 15;
     private static final int DESCRIPTION_MAX = 45;
@@ -155,6 +157,11 @@ public class AdLaunchService {
             }
         }
 
+        // 2-1) 이미 있는 키워드 켜기·끄기. 계획에 적은 이름과 같은 것만 건드린다
+        if (!dry) {
+            switchKeywords(client, adgroupId, plan, actions, idle);
+        }
+
         if (plan.analysis() != null) {
             // 3) 키워드: 데이터로 고르고 입찰가를 정해 그룹을 그 결과에 맞춘다
             if (dry) {
@@ -211,6 +218,41 @@ public class AdLaunchService {
         }
 
         return saveEconomicsAndFinish(scope, plan, campaign.nccCampaignId(), dry, actions, notes);
+    }
+
+    private void switchKeywords(SearchAdClient client, String adgroupId, LaunchPlan plan, List<Action> actions,
+            String idle) {
+        Set<String> pause = normalizedSet(plan.pauseKeywords());
+        Set<String> resume = normalizedSet(plan.resumeKeywords());
+        if (pause.isEmpty() && resume.isEmpty()) {
+            return;
+        }
+        for (NccKeyword k : client.listKeywords(adgroupId)) {
+            String key = normalize(k.keyword());
+            boolean locked = Boolean.TRUE.equals(k.userLock());
+            Boolean target = pause.contains(key) && !locked ? Boolean.TRUE
+                    : resume.contains(key) && locked ? Boolean.FALSE : null;
+            if (target == null) {
+                continue;
+            }
+            String status = idle;
+            try {
+                client.setKeywordPaused(k.nccKeywordId(), adgroupId, target);
+            } catch (RuntimeException e) {
+                log.error("키워드 {} 실패: {}", target ? "중지" : "재개", k.keyword(), e);
+                status = AutopilotService.STATUS_FAILED;
+            }
+            actions.add(new Action(target ? TYPE_PAUSE : TYPE_RESUME, k.keyword(), target ? "노출 중" : "중지됨",
+                    target ? "중지" : "노출 재개", "광고그룹 " + plan.adgroupName() + " · 운영 계획 파일로 바꿈", status));
+        }
+    }
+
+    private static Set<String> normalizedSet(List<String> keywords) {
+        Set<String> set = new HashSet<>();
+        if (keywords != null) {
+            keywords.forEach(k -> set.add(normalize(k.replace(" ", "").trim())));
+        }
+        return set;
     }
 
     /**

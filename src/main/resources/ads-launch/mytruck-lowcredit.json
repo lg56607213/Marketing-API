@@ -1,0 +1,44 @@
+{
+  "accountId": 2,
+  "campaignName": "Mytruck",
+  "adgroupName": "저신용 화물차",
+  "siteUrl": "https://mytruck.kr",
+  "landingUrl": "https://mytruck.kr/quote",
+  "groupBid": 1000,
+  "breakEvenCpa": null,
+  "maxCpc": 3500,
+  "businessNote": null,
+  "saveEconomics": false,
+  "prune": false,
+  "keywords": [
+    "저신용화물차",
+    "저신용자화물차",
+    "저신용포터",
+    "저신용자포터",
+    "저신용봉고",
+    "저신용1톤트럭",
+    "저신용트럭",
+    "저신용화물차리스",
+    "화물차저신용리스",
+    "신용불량화물차",
+    "신용불량자화물차",
+    "신용불량자포터",
+    "신불자화물차",
+    "개인회생화물차",
+    "개인회생포터",
+    "연체자화물차",
+    "무심사화물차",
+    "무심사포터",
+    "무심사1톤트럭"
+  ],
+  "ads": [
+    {
+      "headline": "저신용 화물차 리스",
+      "description": "면허증만 있으면 상담 가능. 연체·신불자·개인회생도 가능한 저신용자 상품"
+    },
+    {
+      "headline": "신불자 포터·봉고",
+      "description": "연체·신불자·개인회생 가능 화물차 리스. 차종만 고르면 메일로 견적 발송"
+    }
+  ]
+}

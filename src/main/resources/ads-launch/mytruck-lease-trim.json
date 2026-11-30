@@ -1,0 +1,13 @@
+{
+  "accountId": 2,
+  "campaignName": "Mytruck",
+  "adgroupName": "리스",
+  "groupBid": 200,
+  "saveEconomics": false,
+  "prune": false,
+  "keywords": [],
+  "ads": [],
+  "pauseKeywords": [
+    "중고화물차"
+  ]
+}
