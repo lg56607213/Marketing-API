@@ -27,7 +27,7 @@ class CampaignDiagnosisTest {
         Numbers last7 = new Numbers(1475, 83, 207809, 0);
         Numbers last30 = new Numbers(3000, 112, 300000, 0);
         List<String> d = DailyReportService.diagnose(last7, last30, null,
-                List.of(new KeywordLine("중고화물차", 36, 124641, 0), new KeywordLine("1톤트럭중고", 19, 37810, 0)));
+                List.of(new KeywordLine("중고화물차", 647, 36, 124641, 0), new KeywordLine("1톤트럭중고", 354, 19, 37810, 0)));
         assertThat(d.get(0)).contains("클릭 112회").contains("0건").contains("2~6건");
         assertThat(d.get(1)).startsWith("확인할 것");
         assertThat(d.get(2)).contains("'중고화물차'").contains("60%");
@@ -36,7 +36,7 @@ class CampaignDiagnosisTest {
     @Test
     void 클릭이_적으면_아직_판단이_이르다고_말한다() {
         List<String> d = DailyReportService.diagnose(new Numbers(2666, 19, 78382, 0), new Numbers(2700, 19, 78382, 0),
-                500000L, List.of(new KeywordLine("레이렌트", 5, 22088, 0)));
+                500000L, List.of(new KeywordLine("레이렌트", 170, 5, 22088, 0)));
         assertThat(d.get(0)).contains("아직 적습니다");
         assertThat(d).noneMatch(x -> x.contains("한 키워드에 몰렸"));
     }

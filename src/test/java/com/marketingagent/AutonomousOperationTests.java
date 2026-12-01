@@ -129,7 +129,10 @@ class AutonomousOperationTests {
                 .andExpect(status().isOk()));
         assertThat(preview.get("subject").asText()).contains("광고 보고");
         String html = preview.get("html").asText();
-        assertThat(html).contains("남은 광고비(비즈머니)").contains("300,000원").contains("클릭률").contains("전환율");
+        // 보고는 비율이 아니라 키워드별 노출 · 클릭 · 광고비 표가 중심
+        assertThat(html).contains("남은 광고비(비즈머니)").contains("300,000원")
+                .contains("최근 7일 키워드별 노출 · 클릭 · 광고비").contains("<td style=\"padding:4px 0;text-align:right;\">노출</td>")
+                .doesNotContain("클릭률").doesNotContain("전환율");
 
         // 메일 서버가 없으면 왜 못 보내는지 알려 준다
         String message = objectMapper.readTree(send(post("/api/ads/report-mail/send").param("accountId", id), token)

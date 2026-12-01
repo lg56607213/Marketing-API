@@ -168,7 +168,7 @@ public class DailyReportService {
         Numbers perDay(int days) { return new Numbers(imp / days, clk / days, cost / days, conv / days); }
     }
 
-    record KeywordLine(String keyword, long clk, long cost, long conv) {}
+    record KeywordLine(String keyword, long imp, long clk, long cost, long conv) {}
 
     /**
      * 캠페인(사업)별 실적과 진단. 한 광고 계정에 여러 사업(예: 렌트 · 화물)이 같이 있을 때 따로 본다.
@@ -176,7 +176,10 @@ public class DailyReportService {
      * @param breakEvenCpa 문의 1건에 써도 되는 최대 금액. 모르면 null
      */
     record CampaignLine(String name, Numbers yesterday, Numbers last7, Numbers last30, Long breakEvenCpa,
-                        List<String> diagnosis, List<KeywordLine> keywords7) {}
+                        List<String> diagnosis, List<KeywordLine> keywords7, List<KeywordLine> keywordsYesterday) {}
+
+    /** 키워드별 표에 넣을 최대 줄 수. 메일이 너무 길어지지 않게 한다. */
+    static final int KEYWORD_ROWS = 30;
 
     /** 키워드별 집계를 캠페인 이름으로 묶는다. 캠페인을 모르는 키워드는 "기타"로 둔다. */
     static Map<String, Numbers> groupBy(List<KeywordAggregate> rows, Map<String, String> campaignOfKeyword) {
@@ -298,7 +301,7 @@ public class DailyReportService {
                 .sorted(Comparator.comparingLong((KeywordAggregate r) -> nz(r.salesAmt())).reversed())
                 .filter(r -> nz(r.salesAmt()) > 0 || nz(r.clkCnt()) > 0)
                 .limit(5)
-                .map(r -> new KeywordLine(names.getOrDefault(r.nccKeywordId(), r.nccKeywordId()), nz(r.clkCnt()),
+                .map(r -> new KeywordLine(names.getOrDefault(r.nccKeywordId(), r.nccKeywordId()), nz(r.impCnt()), nz(r.clkCnt()),
                         nz(r.salesAmt()), nz(r.ccnt())))
                 .toList();
 
@@ -326,27 +329,36 @@ public class DailyReportService {
                 .forEach(k -> campaignOfKeyword.put(k.getNccKeywordId(), campaignOfGroup.getOrDefault(k.getNccAdgroupId(), "기타")));
 
         List<KeywordAggregate> rows7 = statRepository.aggregateByKeyword(accountId, day.minusDays(6), day);
-        Map<String, Numbers> y = groupBy(statRepository.aggregateByKeyword(accountId, day, day), campaignOfKeyword);
+        List<KeywordAggregate> rows1 = statRepository.aggregateByKeyword(accountId, day, day);
+        Map<String, Numbers> y = groupBy(rows1, campaignOfKeyword);
         Map<String, Numbers> w = groupBy(rows7, campaignOfKeyword);
         Map<String, Numbers> m = groupBy(statRepository.aggregateByKeyword(accountId, day.minusDays(29), day), campaignOfKeyword);
         Numbers zero = new Numbers(0, 0, 0, 0);
         List<CampaignLine> out = new ArrayList<>();
         for (String name : m.keySet()) {
-            List<KeywordLine> kws = rows7.stream()
-                    .filter(r -> name.equals(campaignOfKeyword.getOrDefault(r.nccKeywordId(), "기타")))
-                    .filter(r -> nz(r.salesAmt()) > 0 || nz(r.clkCnt()) > 0)
-                    .sorted(Comparator.comparingLong((KeywordAggregate r) -> nz(r.salesAmt())).reversed())
-                    .limit(5)
-                    .map(r -> new KeywordLine(keywordNames.getOrDefault(r.nccKeywordId(), r.nccKeywordId()), nz(r.clkCnt()),
-                            nz(r.salesAmt()), nz(r.ccnt())))
-                    .toList();
+            List<KeywordLine> kws = keywordLines(rows7, name, campaignOfKeyword, keywordNames);
+            List<KeywordLine> kwsYesterday = keywordLines(rows1, name, campaignOfKeyword, keywordNames);
             Numbers last7 = w.getOrDefault(name, zero);
             Numbers last30 = m.get(name);
             out.add(new CampaignLine(name, y.getOrDefault(name, zero), last7, last30, breakEven.get(name),
-                    diagnose(last7, last30, breakEven.get(name), kws), kws));
+                    diagnose(last7, last30, breakEven.get(name), kws), kws, kwsYesterday));
         }
         out.sort(Comparator.comparingLong((CampaignLine c) -> c.last30().cost()).reversed());
         return out;
+    }
+
+    /** 한 캠페인에서 노출이 있었던 키워드. 광고비 → 노출 많은 순, 최대 KEYWORD_ROWS 줄. */
+    static List<KeywordLine> keywordLines(List<KeywordAggregate> rows, String campaign,
+            Map<String, String> campaignOfKeyword, Map<String, String> keywordNames) {
+        return rows.stream()
+                .filter(r -> campaign.equals(campaignOfKeyword.getOrDefault(r.nccKeywordId(), "기타")))
+                .filter(r -> nz(r.impCnt()) > 0 || nz(r.clkCnt()) > 0 || nz(r.salesAmt()) > 0)
+                .sorted(Comparator.comparingLong((KeywordAggregate r) -> nz(r.salesAmt())).reversed()
+                        .thenComparing(Comparator.comparingLong((KeywordAggregate r) -> nz(r.impCnt())).reversed()))
+                .limit(KEYWORD_ROWS)
+                .map(r -> new KeywordLine(keywordNames.getOrDefault(r.nccKeywordId(), r.nccKeywordId()),
+                        nz(r.impCnt()), nz(r.clkCnt()), nz(r.salesAmt()), nz(r.ccnt())))
+                .toList();
     }
 
     /** 대표가 오늘 해야 할 일. 급한 것부터. */
@@ -410,11 +422,7 @@ public class DailyReportService {
         row(h, "광고비(소진)", won(y.cost()), won(b.cost()));
         row(h, "노출", num(y.imp()), num(b.imp()));
         row(h, "클릭", num(y.clk()), num(b.clk()));
-        row(h, "클릭률", pct(y.ctr()), pct(b.ctr()));
         row(h, "전환(문의)", num(y.conv()), num(b.conv()));
-        row(h, "전환율", pct(y.cvr()), pct(b.cvr()));
-        row(h, "클릭당 비용", won(y.cpc()), won(b.cpc()));
-        row(h, "전환당 비용", y.conv() == 0 ? "-" : won(y.cpa()), b.conv() == 0 ? "-" : won(b.cpa()));
         h.append("</table></div>");
 
         for (CampaignLine c : r.campaigns()) {
@@ -428,22 +436,10 @@ public class DailyReportService {
             periodRow(h, "광고비", won(c.yesterday().cost()), won(c.last7().cost()), won(c.last30().cost()));
             periodRow(h, "노출", num(c.yesterday().imp()), num(c.last7().imp()), num(c.last30().imp()));
             periodRow(h, "클릭", num(c.yesterday().clk()), num(c.last7().clk()), num(c.last30().clk()));
-            periodRow(h, "클릭률", pct(c.yesterday().ctr()), pct(c.last7().ctr()), pct(c.last30().ctr()));
-            periodRow(h, "클릭당 비용", won(c.yesterday().cpc()), won(c.last7().cpc()), won(c.last30().cpc()));
             periodRow(h, "문의(전환)", num(c.yesterday().conv()), num(c.last7().conv()), num(c.last30().conv()));
             h.append("</table>");
-            if (!c.keywords7().isEmpty()) {
-                h.append("<p style=\"margin:12px 0 4px;font-size:13px;color:#6b7280;\">최근 7일 광고비를 많이 쓴 키워드</p>")
-                        .append("<table role=\"presentation\" style=\"width:100%;border-collapse:collapse;font-size:13px;\">");
-                for (KeywordLine k : c.keywords7()) {
-                    h.append("<tr><td style=\"padding:5px 0;border-top:1px solid #eef0f3;\">").append(esc(k.keyword()))
-                            .append("</td><td style=\"text-align:right;border-top:1px solid #eef0f3;\">클릭 ").append(num(k.clk()))
-                            .append("</td><td style=\"text-align:right;border-top:1px solid #eef0f3;\">").append(won(k.cost()))
-                            .append("</td><td style=\"text-align:right;border-top:1px solid #eef0f3;\">문의 ").append(num(k.conv()))
-                            .append("</td></tr>");
-                }
-                h.append("</table>");
-            }
+            keywordTable(h, "어제 키워드별 노출 · 클릭 · 광고비", c.keywordsYesterday());
+            keywordTable(h, "최근 7일 키워드별 노출 · 클릭 · 광고비", c.keywords7());
             h.append("</div>");
         }
 
@@ -472,26 +468,36 @@ public class DailyReportService {
         }
         h.append("</div>");
 
-        if (!r.topKeywords().isEmpty()) {
-            h.append(card("어제 돈을 많이 쓴 키워드"));
-            h.append("<table role=\"presentation\" style=\"width:100%;border-collapse:collapse;font-size:13px;\">")
-                    .append("<tr style=\"color:#6b7280;\"><td>키워드</td><td style=\"text-align:right;\">클릭</td>")
-                    .append("<td style=\"text-align:right;\">광고비</td><td style=\"text-align:right;\">전환</td></tr>");
-            for (KeywordLine k : r.topKeywords()) {
-                h.append("<tr><td style=\"padding:6px 0;border-top:1px solid #eef0f3;\">").append(esc(k.keyword()))
-                        .append("</td><td style=\"text-align:right;border-top:1px solid #eef0f3;\">").append(num(k.clk()))
-                        .append("</td><td style=\"text-align:right;border-top:1px solid #eef0f3;\">").append(won(k.cost()))
-                        .append("</td><td style=\"text-align:right;border-top:1px solid #eef0f3;\">").append(num(k.conv()))
-                        .append("</td></tr>");
-            }
-            h.append("</table></div>");
-        }
-
         h.append("<p style=\"text-align:center;margin:20px 0 6px;\"><a href=\"").append(esc(publicUrl))
                 .append("\" style=\"display:inline-block;background:#4f46e5;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font-size:14px;\">자세히 보기</a></p>")
                 .append("<p style=\"text-align:center;font-size:12px;color:#9ca3af;margin:0;\">마케팅 에이전트가 매일 아침 보내 드리는 메일입니다. 받는 사람은 자동 운영 화면에서 바꿀 수 있습니다.</p>")
                 .append("</div></body></html>");
         return h.toString();
+    }
+
+    /** 키워드 · 노출 · 클릭 · 광고비 · 문의 표. 노출된 키워드가 없으면 그렇게 적는다. */
+    private static void keywordTable(StringBuilder h, String title, List<KeywordLine> lines) {
+        String th = "<td style=\"padding:4px 0;text-align:right;\">";
+        String td = "<td style=\"padding:5px 0;border-top:1px solid #eef0f3;text-align:right;\">";
+        h.append("<p style=\"margin:12px 0 4px;font-size:13px;color:#6b7280;\">").append(esc(title)).append("</p>");
+        if (lines.isEmpty()) {
+            h.append("<p style=\"margin:0;font-size:13px;color:#9ca3af;\">노출된 키워드가 없습니다.</p>");
+            return;
+        }
+        h.append("<table role=\"presentation\" style=\"width:100%;border-collapse:collapse;font-size:13px;\">")
+                .append("<tr style=\"color:#6b7280;\"><td style=\"padding:4px 0;\">키워드</td>").append(th).append("노출</td>")
+                .append(th).append("클릭</td>").append(th).append("광고비</td>").append(th).append("문의</td></tr>");
+        for (KeywordLine k : lines) {
+            h.append("<tr><td style=\"padding:5px 0;border-top:1px solid #eef0f3;\">").append(esc(k.keyword())).append("</td>")
+                    .append(td).append(num(k.imp())).append("</td>")
+                    .append(td).append(num(k.clk())).append("</td>")
+                    .append(td).append("<b>").append(won(k.cost())).append("</b></td>")
+                    .append(td).append(num(k.conv())).append("</td></tr>");
+        }
+        h.append("</table>");
+        if (lines.size() >= KEYWORD_ROWS) {
+            h.append("<p style=\"margin:4px 0 0;font-size:12px;color:#9ca3af;\">광고비 많은 순 상위 ").append(KEYWORD_ROWS).append("개만 적었습니다.</p>");
+        }
     }
 
     private static String card(String title) {
@@ -550,10 +556,6 @@ public class DailyReportService {
 
     private static String num(long v) {
         return String.format("%,d", v);
-    }
-
-    private static String pct(double v) {
-        return String.format("%.2f%%", v);
     }
 
     private static String esc(String s) {
