@@ -7,12 +7,18 @@ import com.marketingagent.domain.ads.dto.HourlyConversionAggregate;
 import com.marketingagent.domain.ads.dto.KeywordConversionAggregate;
 import com.marketingagent.domain.ads.dto.KeywordConversionPerformance;
 import com.marketingagent.domain.ads.dto.KeywordCostAggregate;
+import com.marketingagent.domain.ads.dto.KeywordHourAggregate;
+import com.marketingagent.domain.ads.dto.KeywordHourConversionAggregate;
+import com.marketingagent.domain.ads.dto.KeywordHourlyPerformance;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
@@ -33,6 +39,8 @@ public class ReportAnalyticsService {
     private final KeywordStatHourlyRepository hourlyRepository;
     private final KeywordConversionHourlyRepository conversionRepository;
     private final AdKeywordRepository keywordRepository;
+    private final AdCampaignRepository campaignRepository;
+    private final AdGroupRepository adGroupRepository;
 
     /**
      * 하루 중 시간대별 성과. 항상 0~23시 24줄을 돌려준다.
@@ -114,6 +122,86 @@ public class ReportAnalyticsService {
                 })
                 .sorted(Comparator.comparingLong(KeywordConversionPerformance::salesAmt).reversed())
                 .toList();
+    }
+
+    /**
+     * 키워드별 0~23시 유입 분포. 성과가 없어도 등록된 키워드는 모두 0으로 돌려준다.
+     * 캠페인 이름 → 클릭 → 노출 순으로 정렬한다.
+     *
+     * @param campaignId null 이면 계정 전체
+     * @param device     P, M 또는 null(전체)
+     */
+    public List<KeywordHourlyPerformance> keywordHourly(Long accountId, String campaignId,
+            LocalDate since, LocalDate until, String device) {
+        Long account = accountService.require(accountId).getId();
+        AdScope scope = AdScope.load(account, campaignRepository, adGroupRepository, keywordRepository);
+
+        // [노출, 클릭, 광고비, 전환][시]
+        Map<String, long[][]> sums = new HashMap<>();
+        Map<String, String> statCampaign = new HashMap<>();
+        for (KeywordHourAggregate row : hourlyRepository.aggregateByKeywordAndHour(account, since, until)) {
+            if (!matches(device, row.device()) || !validHour(row.hour()) || row.nccKeywordId() == null) {
+                continue;
+            }
+            statCampaign.putIfAbsent(row.nccKeywordId(), row.nccCampaignId());
+            long[][] s = sums.computeIfAbsent(row.nccKeywordId(), k -> new long[4][24]);
+            s[0][row.hour()] += nz(row.impCnt());
+            s[1][row.hour()] += nz(row.clkCnt());
+            s[2][row.hour()] += nz(row.salesAmt());
+        }
+        for (KeywordHourConversionAggregate row : conversionRepository.aggregateByKeywordAndHour(account, since, until)) {
+            if (!matches(device, row.device()) || !validHour(row.hour()) || row.nccKeywordId() == null) {
+                continue;
+            }
+            sums.computeIfAbsent(row.nccKeywordId(), k -> new long[4][24])[3][row.hour()] += nz(row.convCnt());
+        }
+
+        List<KeywordHourlyPerformance> result = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (AdKeyword keyword : scope.keywords()) {
+            String id = keyword.getNccKeywordId();
+            seen.add(id);
+            String campaign = scope.campaignIdOf(id);
+            if (campaignId != null && !campaignId.equals(campaign)) {
+                continue;
+            }
+            AdGroup group = scope.adgroupOf(keyword);
+            Long bid = Boolean.TRUE.equals(keyword.getUseGroupBidAmt()) && group != null
+                    ? group.getBidAmt() : keyword.getBidAmt();
+            result.add(toHourly(id, keyword.getKeyword(), campaign, scope.campaignName(campaign),
+                    group == null ? null : group.getName(), keyword.getStatus(), bid, sums.get(id)));
+        }
+        // 지금은 목록에 없지만(지워진 키워드) 기간 안에 성과가 있던 것
+        for (Map.Entry<String, long[][]> entry : sums.entrySet()) {
+            String id = entry.getKey();
+            String campaign = statCampaign.get(id);
+            if (seen.contains(id) || (campaignId != null && !campaignId.equals(campaign))) {
+                continue;
+            }
+            result.add(toHourly(id, null, campaign, scope.campaignName(campaign), null, "DELETED", null, entry.getValue()));
+        }
+
+        result.sort(Comparator
+                .comparing((KeywordHourlyPerformance k) -> k.campaignName() == null ? "￿" : k.campaignName())
+                .thenComparing(Comparator.comparingLong(KeywordHourlyPerformance::clkCnt).reversed())
+                .thenComparing(Comparator.comparingLong(KeywordHourlyPerformance::impCnt).reversed()));
+        return result;
+    }
+
+    private KeywordHourlyPerformance toHourly(String id, String keyword, String campaignId, String campaignName,
+            String adgroupName, String status, Long bid, long[][] s) {
+        long[][] v = s != null ? s : new long[4][24];
+        return new KeywordHourlyPerformance(id, keyword, campaignId, campaignName, adgroupName, status, bid,
+                sum(v[0]), sum(v[1]), sum(v[2]), sum(v[3]),
+                boxed(v[0]), boxed(v[1]), boxed(v[2]), boxed(v[3]));
+    }
+
+    private long sum(long[] values) {
+        return Arrays.stream(values).sum();
+    }
+
+    private List<Long> boxed(long[] values) {
+        return Arrays.stream(values).boxed().toList();
     }
 
     private boolean matches(String wanted, String actual) {

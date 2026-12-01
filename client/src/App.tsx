@@ -12,6 +12,7 @@ import { BidManagementPage } from '@/pages/analytics/BidManagementPage'
 import { AdReportPage } from '@/pages/analytics/AdReportPage'
 import { SeoPage } from '@/pages/analytics/SeoPage'
 import { SearchQueryPage } from '@/pages/analytics/SearchQueryPage'
+import { KeywordHourlyPage } from '@/pages/analytics/KeywordHourlyPage'
 import { KeywordToolPage } from '@/pages/analytics/KeywordToolPage'
 import { KeywordProposalPage } from '@/pages/analytics/KeywordProposalPage'
 import { CompetitorAnalysisPage } from '@/pages/analytics/CompetitorAnalysisPage'
@@ -55,6 +56,7 @@ export default function App() {
           <Route path="/analytics/ad-report" element={<AdReportPage />} />
           <Route path="/analytics/seo" element={<SeoPage />} />
           <Route path="/analytics/search-queries" element={<SearchQueryPage />} />
+          <Route path="/analytics/keyword-hourly" element={<KeywordHourlyPage />} />
           <Route path="/analytics/keywords" element={<KeywordToolPage />} />
           <Route path="/analytics/keyword-proposals" element={<KeywordProposalPage />} />
           <Route path="/analytics/competitors" element={<CompetitorAnalysisPage />} />

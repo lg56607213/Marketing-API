@@ -33,6 +33,7 @@ import type {
   SignupSummary,
   AdSummary,
   KeywordPerformance,
+  KeywordHourly,
   AdSyncResult,
   BidRecommendation,
   BidApplyResult,
@@ -313,6 +314,17 @@ export const plannerApi = {
   generateBriefing: (period: BriefingPeriod) =>
     http.post<ApiResponse<Briefing>>('/ads/briefings', null, { params: { ...account(), period } }).then(unwrap),
   briefings: () => http.get<ApiResponse<Briefing[]>>('/ads/briefings', { params: account() }).then(unwrap),
+}
+
+// 키워드별 시간대(0~23시) 유입
+export const keywordHourlyApi = {
+  list: (params: { since?: string; until?: string; device?: string; campaignId?: string | null }) =>
+    http
+      .get<ApiResponse<KeywordHourly[]>>('/ads/stat-reports/keyword-hourly', {
+        params: { ...account(), since: params.since, until: params.until,
+          device: params.device || undefined, campaignId: params.campaignId ?? undefined },
+      })
+      .then(unwrap),
 }
 
 // 시장(키워드 수요·경쟁) · 경쟁사 비교

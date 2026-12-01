@@ -2,6 +2,7 @@ package com.marketingagent.domain.ads;
 
 import com.marketingagent.domain.ads.dto.HourlyConversionAggregate;
 import com.marketingagent.domain.ads.dto.KeywordConversionAggregate;
+import com.marketingagent.domain.ads.dto.KeywordHourConversionAggregate;
 import java.time.LocalDate;
 import java.util.List;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -34,6 +35,16 @@ public interface KeywordConversionHourlyRepository extends JpaRepository<Keyword
             group by c.nccKeywordId, c.convMethod, c.convType
             """)
     List<KeywordConversionAggregate> aggregateByKeyword(
+            @Param("accountId") Long accountId, @Param("since") LocalDate since, @Param("until") LocalDate until);
+
+    @Query("""
+            select new com.marketingagent.domain.ads.dto.KeywordHourConversionAggregate(
+                c.nccKeywordId, c.statHour, c.device, sum(c.convCnt))
+            from KeywordConversionHourly c
+            where c.adAccountId = :accountId and c.statDate between :since and :until
+            group by c.nccKeywordId, c.statHour, c.device
+            """)
+    List<KeywordHourConversionAggregate> aggregateByKeywordAndHour(
             @Param("accountId") Long accountId, @Param("since") LocalDate since, @Param("until") LocalDate until);
 
     @Modifying

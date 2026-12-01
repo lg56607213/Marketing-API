@@ -141,6 +141,25 @@ export interface AdSummary {
   daily: DailyPoint[]
 }
 
+/** 키워드 하나의 기간 합계와 0~23시 분포. hourly* 는 항상 24칸 */
+export interface KeywordHourly {
+  nccKeywordId: string
+  keyword: string | null
+  nccCampaignId: string | null
+  campaignName: string | null
+  adgroupName: string | null
+  status: string | null
+  bidAmt: number | null
+  impCnt: number
+  clkCnt: number
+  salesAmt: number
+  convCnt: number
+  hourlyImp: number[]
+  hourlyClk: number[]
+  hourlyCost: number[]
+  hourlyConv: number[]
+}
+
 export interface KeywordPerformance {
   nccKeywordId: string
   keyword: string

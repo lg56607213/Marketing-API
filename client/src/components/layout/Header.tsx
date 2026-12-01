@@ -12,6 +12,7 @@ const pageTitles: Record<string, string> = {
   '/onboarding': '업체 정보 · 광고 제안',
   '/analytics/briefings': '운영 브리핑',
   '/analytics/autopilot': '자동 운영',
+  '/analytics/keyword-hourly': '키워드 시간대별 유입',
   '/analytics/keyword-proposals': '키워드 분석 · 제안',
   '/subsidy': '정부지원사업',
   '/affiliate-blog': '네이버 브랜드커넥트',
