@@ -35,6 +35,8 @@ class KeywordHourlyAnalyticsTest {
     private AdKeywordRepository keywordRepository;
     @Autowired
     private AdCampaignRepository campaignRepository;
+    @Autowired
+    private KeywordDailyService keywordDailyService;
 
     @Test
     void everyKeywordGets24HoursAndTotalsMatchRawRows() {
@@ -91,5 +93,35 @@ class KeywordHourlyAnalyticsTest {
                 assertThat(r.hourlyClk()).hasSize(24).containsOnly(0L);
             });
         });
+    }
+
+    @Test
+    void keywordDailyFillsEveryDayAndMatchesPeriodTotals() {
+        accounts.runAs(OWNER + 2, acc -> {
+            adSyncService.sync(acc, 1);
+            reportSyncService.sync(acc, 3);
+            LocalDate until = LocalDate.now().minusDays(1);
+            LocalDate since = until.minusDays(4); // 5일, 그중 일부는 데이터 없음
+
+            KeywordHourlyPerformance top = analyticsService.keywordHourly(acc, null, since, until, null).stream()
+                    .max(java.util.Comparator.comparingLong(KeywordHourlyPerformance::clkCnt)).orElseThrow();
+            com.marketingagent.domain.ads.dto.KeywordDailyDetail detail =
+                    keywordDailyService.detail(acc, top.nccKeywordId(), since, until);
+
+            assertThat(detail.keyword()).isEqualTo(top.keyword());
+            assertThat(detail.currentBid()).isEqualTo(top.bidAmt());
+            assertThat(detail.days()).hasSize(5);
+            assertThat(detail.days().get(0).date()).isEqualTo(since);
+            assertThat(detail.days().stream().mapToLong(d -> d.clkCnt()).sum()).isEqualTo(top.clkCnt());
+            assertThat(detail.days().stream().mapToLong(d -> d.salesAmt()).sum()).isEqualTo(top.salesAmt());
+            assertThat(detail.days().stream().mapToLong(d -> d.convCnt()).sum()).isEqualTo(top.convCnt());
+        });
+    }
+
+    @Test
+    void parsesWonAmountsFromAutopilotActions() {
+        assertThat(KeywordDailyService.won("3,300원")).isEqualTo(3300L);
+        assertThat(KeywordDailyService.won("중지")).isNull();
+        assertThat(KeywordDailyService.won(null)).isNull();
     }
 }

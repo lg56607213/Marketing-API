@@ -5,6 +5,7 @@ import com.marketingagent.common.exception.BadRequestException;
 import com.marketingagent.domain.ads.dto.DiagnosticReport;
 import com.marketingagent.domain.ads.dto.HourOfDayPerformance;
 import com.marketingagent.domain.ads.dto.KeywordConversionPerformance;
+import com.marketingagent.domain.ads.dto.KeywordDailyDetail;
 import com.marketingagent.domain.ads.dto.KeywordHourlyPerformance;
 import com.marketingagent.domain.ads.dto.ReportSyncResult;
 import io.swagger.v3.oas.annotations.Operation;
@@ -35,6 +36,7 @@ public class StatReportController {
     private final ReportSyncService reportSyncService;
     private final ReportAnalyticsService reportAnalyticsService;
     private final AdDiagnosticsService diagnosticsService;
+    private final KeywordDailyService keywordDailyService;
 
     @Operation(summary = "실계정 연결 점검",
             description = "자격증명, 계정 구조 조회, 성과 조회, 리포트 3종의 형식을 차례로 확인한다. "
@@ -86,6 +88,25 @@ public class StatReportController {
         String campaign = campaignId == null || campaignId.isBlank() ? null : campaignId;
         return ResponseEntity.ok(ApiResponse.ok(
                 reportAnalyticsService.keywordHourly(accountId, campaign, start, end, device)));
+    }
+
+    @Operation(summary = "키워드 하나의 날짜별 성과와 입찰가 변경",
+            description = "기간 안의 날마다 노출·클릭·광고비·전환(없는 날은 0)과, 자동 운영·입찰 추천 승인으로 바뀐 입찰가 기록.")
+    @GetMapping("/stat-reports/keyword-daily")
+    public ResponseEntity<ApiResponse<KeywordDailyDetail>> keywordDaily(
+            @RequestParam Long accountId,
+            @RequestParam String keywordId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate since,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate until) {
+        LocalDate end = until != null ? until : LocalDate.now().minusDays(1);
+        LocalDate start = since != null ? since : end.minusDays(DEFAULT_RANGE_DAYS - 1L);
+        if (start.isAfter(end)) {
+            throw new BadRequestException("시작일이 종료일보다 늦습니다.");
+        }
+        if (start.isBefore(end.minusDays(MAX_RANGE_DAYS - 1L))) {
+            throw new BadRequestException("기간은 최대 " + MAX_RANGE_DAYS + "일까지 볼 수 있습니다.");
+        }
+        return ResponseEntity.ok(ApiResponse.ok(keywordDailyService.detail(accountId, keywordId, start, end)));
     }
 
     @Operation(summary = "키워드별 비용 대비 전환 성과", description = "전환수, 전환매출액, CPA, ROAS. 광고비 내림차순.")

@@ -9,6 +9,8 @@ import org.springframework.data.repository.query.Param;
 
 public interface BidRecommendationRepository extends JpaRepository<BidRecommendation, Long> {
     List<BidRecommendation> findByAdAccountIdAndStatusOrderByIdDesc(Long adAccountId, BidStatus status);
+    List<BidRecommendation> findByAdAccountIdAndNccKeywordIdAndStatusAndDecidedAtBetweenOrderByDecidedAtAsc(
+            Long adAccountId, String nccKeywordId, BidStatus status, LocalDateTime from, LocalDateTime to);
     List<BidRecommendation> findByAdAccountIdAndStatusInOrderByIdDesc(Long adAccountId, List<BidStatus> statuses);
     long countByAdAccountIdAndStatusAndDecidedAtAfter(Long adAccountId, BidStatus status, LocalDateTime after);
     List<BidRecommendation> findByAdAccountIdAndStatusAndDecidedAtAfter(Long adAccountId, BidStatus status,

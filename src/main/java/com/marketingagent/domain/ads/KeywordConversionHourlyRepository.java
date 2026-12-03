@@ -47,6 +47,16 @@ public interface KeywordConversionHourlyRepository extends JpaRepository<Keyword
     List<KeywordHourConversionAggregate> aggregateByKeywordAndHour(
             @Param("accountId") Long accountId, @Param("since") LocalDate since, @Param("until") LocalDate until);
 
+    @Query("""
+            select new com.marketingagent.domain.ads.dto.KeywordDayConversionAggregate(c.statDate, sum(c.convCnt))
+            from KeywordConversionHourly c
+            where c.adAccountId = :accountId and c.nccKeywordId = :keywordId and c.statDate between :since and :until
+            group by c.statDate
+            """)
+    List<com.marketingagent.domain.ads.dto.KeywordDayConversionAggregate> aggregateDailyForKeyword(
+            @Param("accountId") Long accountId, @Param("keywordId") String keywordId,
+            @Param("since") LocalDate since, @Param("until") LocalDate until);
+
     @Modifying
     @Query("delete from KeywordConversionHourly x where x.adAccountId = :accountId")
     void deleteAllByAccount(@Param("accountId") Long accountId);

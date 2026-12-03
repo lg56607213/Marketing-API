@@ -34,6 +34,7 @@ import type {
   AdSummary,
   KeywordPerformance,
   KeywordHourly,
+  KeywordDailyDetail,
   AdSyncResult,
   BidRecommendation,
   BidApplyResult,
@@ -323,6 +324,15 @@ export const keywordHourlyApi = {
       .get<ApiResponse<KeywordHourly[]>>('/ads/stat-reports/keyword-hourly', {
         params: { ...account(), since: params.since, until: params.until,
           device: params.device || undefined, campaignId: params.campaignId ?? undefined },
+      })
+      .then(unwrap),
+}
+
+export const keywordDailyApi = {
+  detail: (keywordId: string, since: string, until: string) =>
+    http
+      .get<ApiResponse<KeywordDailyDetail>>('/ads/stat-reports/keyword-daily', {
+        params: { ...account(), keywordId, since, until },
       })
       .then(unwrap),
 }

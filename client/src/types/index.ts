@@ -160,6 +160,14 @@ export interface KeywordHourly {
   hourlyConv: number[]
 }
 
+export interface KeywordDailyDetail {
+  nccKeywordId: string
+  keyword: string | null
+  currentBid: number | null
+  days: { date: string; impCnt: number; clkCnt: number; salesAmt: number; convCnt: number }[]
+  bidChanges: { at: string | null; source: string; before: number | null; after: number | null; reason: string | null }[]
+}
+
 export interface KeywordPerformance {
   nccKeywordId: string
   keyword: string

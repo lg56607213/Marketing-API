@@ -13,6 +13,7 @@ import {
   Landmark,
   ShoppingBag,
   Clock,
+  Receipt,
 } from 'lucide-react'
 import { useAuthStore } from '@/store/authStore'
 import { cn } from '@/lib/utils'
@@ -40,6 +41,7 @@ const analyticsItems = [
   { to: '/analytics/bids', icon: Gavel, label: '입찰가 조정', exact: false },
   { to: '/analytics/ad-report', icon: FileBarChart, label: 'AI 광고 리포트', exact: false },
   { to: '/analytics/seo', icon: Globe2, label: '자연검색 SEO', exact: false },
+  { to: '/analytics/keyword-cost', icon: Receipt, label: '키워드별 광고비', exact: false },
   { to: '/analytics/keyword-hourly', icon: Clock, label: '키워드 시간대별 유입', exact: false },
   { to: '/analytics/search-queries', icon: ListFilter, label: '유입 검색어', exact: false },
   { to: '/analytics/keyword-proposals', icon: Sparkles, label: '키워드 분석 · 제안', exact: false },
