@@ -66,7 +66,10 @@ public final class AgentTeamDtos {
             long targetCpa, String targetCpaSource, Totals today, Totals yesterday, Totals last7, Totals last14,
             Totals last30, Totals month, LocalDateTime leadsTrackingSince, long leadsTotal, List<DayFact> days,
             List<KeywordFact> keywords, List<QueryFact> queries, List<CompetitorFact> competitors, HourShare hours,
-            List<String> dataNotes) {}
+            List<String> dataNotes, long maxCpc, String maxCpcSource, boolean nightOff, List<AdgroupFact> adgroups) {}
+
+    /** 광고그룹 한 줄. 총괄기획자가 새 키워드를 어디에 넣을지 고를 때 쓴다. */
+    public record AdgroupFact(String nccAdgroupId, String name, String status, long bid, int keywords, int activeKeywords) {}
 
     /** 팀 하나의 보고. */
     public record TeamReport(String team, String summary, List<String> points) {}

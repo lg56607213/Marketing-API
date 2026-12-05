@@ -514,6 +514,57 @@ public class NaverSearchAdClient implements SearchAdClient {
     }
 
     @Override
+    public void setCampaignPaused(String nccCampaignId, boolean paused) {
+        put("/ncc/campaigns/" + nccCampaignId, "fields=userLock", Map.of(
+                "nccCampaignId", nccCampaignId,
+                "userLock", paused));
+    }
+
+    /**
+     * MEDIA_TARGET 을 type 2(매체 유형 선택) · search [naver, partner] · contents [] 로 맞춘다.
+     * white/black 의 목록은 null 이 아니라 빈 배열이어야 네이버가 받는다.
+     */
+    @Override
+    public boolean ensureSearchOnlyMedia(String nccAdgroupId) {
+        String path = "/ncc/adgroups/" + nccAdgroupId;
+        JsonNode targets = get(path + "/targets", "", new ParameterizedTypeReference<JsonNode>() {});
+        JsonNode media = null;
+        if (targets != null && targets.isArray()) {
+            for (JsonNode t : targets) {
+                if ("MEDIA_TARGET".equals(t.path("targetTp").asText())) {
+                    media = t;
+                }
+            }
+        }
+        if (media == null) {
+            return false;
+        }
+        JsonNode current = media.path("target");
+        boolean searchOnly = current.path("type").asInt() == 2 && current.path("contents").isArray()
+                && current.path("contents").isEmpty() && current.path("search").toString().contains("naver");
+        if (searchOnly) {
+            return false;
+        }
+        com.fasterxml.jackson.databind.node.ObjectNode adgroup =
+                (com.fasterxml.jackson.databind.node.ObjectNode) get(path, "", new ParameterizedTypeReference<JsonNode>() {});
+        com.fasterxml.jackson.databind.node.ObjectNode target = objectMapper.createObjectNode();
+        target.put("type", 2);
+        target.putArray("search").add("naver").add("partner");
+        target.putArray("contents");
+        com.fasterxml.jackson.databind.node.ObjectNode white = target.putObject("white");
+        white.putArray("media");
+        white.putArray("mediaGroup");
+        com.fasterxml.jackson.databind.node.ObjectNode black = target.putObject("black");
+        black.putArray("media");
+        black.putArray("mediaGroup");
+        com.fasterxml.jackson.databind.node.ObjectNode mediaTarget = ((com.fasterxml.jackson.databind.node.ObjectNode) media).deepCopy();
+        mediaTarget.set("target", target);
+        adgroup.putArray("targets").add(mediaTarget);
+        put(path, "fields=targetMedia", adgroup);
+        return true;
+    }
+
+    @Override
     public void setKeywordPaused(String nccKeywordId, String nccAdgroupId, boolean paused) {
         put("/ncc/keywords/" + nccKeywordId, "fields=userLock", Map.of(
                 "nccKeywordId", nccKeywordId,

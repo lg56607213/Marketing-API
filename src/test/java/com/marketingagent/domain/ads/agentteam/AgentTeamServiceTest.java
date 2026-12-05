@@ -108,10 +108,32 @@ class AgentTeamServiceTest {
         var f = new AgentTeamDtos.CampaignFacts("cmp-1", "Mytruck", null, "ELIGIBLE", 50_000, 100_000, "기본값",
                 AgentTeamDtos.Totals.EMPTY, AgentTeamDtos.Totals.EMPTY, AgentTeamDtos.Totals.EMPTY, AgentTeamDtos.Totals.EMPTY,
                 AgentTeamDtos.Totals.EMPTY, AgentTeamDtos.Totals.EMPTY, null, 0, List.of(), kw, queries, List.of(),
-                new AgentTeamDtos.HourShare(0, 0, 0, 0, 0), List.of());
+                new AgentTeamDtos.HourShare(0, 0, 0, 0, 0), List.of(), 3000, "계산", false, List.of());
 
         assertThat(AgentTeamService.pauseCandidates(List.of(f))).containsOnlyKeys("k1");
         assertThat(AgentTeamService.excludeCandidates(List.of(f)).get("cmp-1"))
                 .extracting(AgentTeamDtos.QueryFact::query).containsExactly("중고화물차", "이메일보내는법");
+    }
+
+    @Test
+    void directorPowersStayInsideGuardrails() {
+        // 입찰 상한: 한 번에 0.5~2배, 목표 전환당 비용의 1/5 이하
+        assertThat(AgentTeamService.clampMaxCpc(3_300, 7_000, 100_000)).isEqualTo(6_600);
+        assertThat(AgentTeamService.clampMaxCpc(3_300, 50_000, 100_000)).isEqualTo(6_600);
+        assertThat(AgentTeamService.clampMaxCpc(10_000, 30_000, 100_000)).isEqualTo(20_000);
+        assertThat(AgentTeamService.clampMaxCpc(6_000, 100, 100_000)).isEqualTo(3_000);
+        assertThat(AgentTeamService.clampMaxCpc(0, 9_000, 100_000)).isEqualTo(5_000);
+        // 새벽 차단 시간: 0~7시
+        assertThat(AgentTeamNightGuard.isNight(0, 0, 7)).isTrue();
+        assertThat(AgentTeamNightGuard.isNight(6, 0, 7)).isTrue();
+        assertThat(AgentTeamNightGuard.isNight(7, 0, 7)).isFalse();
+        assertThat(AgentTeamNightGuard.isNight(23, 22, 6)).isTrue();
+        // 취급하지 않는 중고 키워드는 추가하지 않는다
+        var f = new AgentTeamDtos.CampaignFacts("cmp-1", "Mytruck", "화물차 신차 리스. 중고 미취급", "ELIGIBLE", 50_000, 100_000, "기본값",
+                AgentTeamDtos.Totals.EMPTY, AgentTeamDtos.Totals.EMPTY, AgentTeamDtos.Totals.EMPTY, AgentTeamDtos.Totals.EMPTY,
+                AgentTeamDtos.Totals.EMPTY, AgentTeamDtos.Totals.EMPTY, null, 0, List.of(), List.of(), List.of(), List.of(),
+                new AgentTeamDtos.HourShare(0, 0, 0, 0, 0), List.of(), 3000, "계산", false, List.of());
+        assertThat(AgentTeamService.forbidden(f, "중고트럭리스")).isTrue();
+        assertThat(AgentTeamService.forbidden(f, "탑차리스")).isFalse();
     }
 }

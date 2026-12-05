@@ -59,6 +59,13 @@ public class AgentTeamService {
     static final String TYPE_BUDGET = "일예산";
     static final String TYPE_PAUSE = "키워드 중지";
     static final String TYPE_EXCLUDE = "제외 키워드";
+    static final String TYPE_MAX_CPC = "입찰 상한";
+    static final String TYPE_NIGHT = "새벽 차단";
+    static final String TYPE_ADD = "키워드 추가";
+    static final String TYPE_MEDIA = "검색 매체만";
+    static final int MAX_ADDS = 10;
+    static final long MIN_MAX_CPC = 300;
+    static final long MAX_MAX_CPC = 20_000;
     static final String APPLIED = "반영됨";
     static final String DRY = "기록만";
     static final String FAILED = "실패";
@@ -134,8 +141,12 @@ public class AgentTeamService {
         boolean dry = policy.dryRun();
         List<ActionRecord> actions = new ArrayList<>();
         applyBudgets(scope, advice, director, dry, actions);
-        applyPauses(scope, director, pauseCandidates, dry, actions);
+        applyPauses(scope, director, activeKeywords(facts), dry, actions);
         applyExcludes(scope, director, excludeCandidates, facts, dry, actions);
+        applyMaxCpc(scope, director, facts, actions);
+        applyNightOff(scope, director, facts, actions);
+        applyAdds(scope, director, facts, dry, actions);
+        ensureSearchOnly(scope, facts, dry, actions);
 
         List<String> todo = new ArrayList<>(director.todo());
         facts.forEach(f -> f.dataNotes().forEach(n -> todo.add("[" + f.name() + "] " + n)));
@@ -247,7 +258,10 @@ public class AgentTeamService {
     }
 
     record Director(String summary, Map<String, Boolean> budget, Map<String, String> budgetReason,
-            Map<String, String> pause, Map<String, Map<String, String>> exclude, List<String> todo, boolean aiUsed) {}
+            Map<String, String> pause, Map<String, Map<String, String>> exclude, List<String> todo, boolean aiUsed,
+            Map<String, Long> maxCpc, Map<String, Boolean> nightOff, Map<String, String> otherReason, List<NewKeywordPlan> adds) {}
+
+    record NewKeywordPlan(String campaignId, String adgroupId, String keyword, String reason) {}
 
     private Director direct(String factsText, List<TeamReport> reports, boolean aiAvailable, List<BudgetAdvice> advice) {
         if (aiAvailable) {
@@ -271,7 +285,22 @@ public class AgentTeamService {
                         .put(x.path("query").asText(), x.path("reason").asText("")));
                 List<String> todo = new ArrayList<>();
                 node.path("todo").forEach(t -> todo.add(t.asText()));
-                return new Director(node.path("summary").asText(""), budget, budgetReason, pause, exclude, todo, true);
+                Map<String, Long> maxCpc = new LinkedHashMap<>();
+                Map<String, Boolean> nightOff = new LinkedHashMap<>();
+                Map<String, String> otherReason = new HashMap<>();
+                node.path("maxCpc").forEach(m -> {
+                    maxCpc.put(m.path("campaignId").asText(), m.path("value").asLong(0));
+                    otherReason.put("maxCpc:" + m.path("campaignId").asText(), m.path("reason").asText(""));
+                });
+                node.path("nightOff").forEach(m -> {
+                    nightOff.put(m.path("campaignId").asText(), m.path("on").asBoolean(false));
+                    otherReason.put("night:" + m.path("campaignId").asText(), m.path("reason").asText(""));
+                });
+                List<NewKeywordPlan> adds = new ArrayList<>();
+                node.path("addKeywords").forEach(a -> adds.add(new NewKeywordPlan(a.path("campaignId").asText(),
+                        a.path("adgroupId").asText(), a.path("keyword").asText().trim(), a.path("reason").asText(""))));
+                return new Director(node.path("summary").asText(""), budget, budgetReason, pause, exclude, todo, true,
+                        maxCpc, nightOff, otherReason, adds);
             } catch (RuntimeException e) {
                 log.warn("총괄기획자 AI 판단 실패: {}", e.getMessage());
             }
@@ -282,7 +311,7 @@ public class AgentTeamService {
         String summary = advice.stream().map(a -> a.campaign() + ": " + a.verdict() + " — " + a.reason())
                 .collect(Collectors.joining(" "));
         return new Director("AI 판단을 쓸 수 없어 예산 규칙만 적용했습니다. " + summary, budget, Map.of(), Map.of(), Map.of(),
-                List.of(), false);
+                List.of(), false, Map.of(), Map.of(), Map.of(), List.of());
     }
 
     // --- 실행 ---
@@ -340,7 +369,7 @@ public class AgentTeamService {
                 }
             }
             actions.add(new ActionRecord(TYPE_PAUSE, k.adgroup(), k.keyword(), "켜짐", "꺼짐",
-                    String.format("최근 14일 클릭 %d회·광고비 %,d원, 문의 0건. %s", k.clk(), k.cost(), e.getValue()), status));
+                    String.format("최근 14일 클릭 %d회·광고비 %,d원, 문의 %d건. %s", k.clk(), k.cost(), k.leads(), e.getValue()), status));
         }
     }
 
@@ -377,6 +406,122 @@ public class AgentTeamService {
                 }
                 actions.add(new ActionRecord(TYPE_EXCLUDE, campaignName, q.query(), "-", "제외(광고그룹 " + groups.size() + "개)",
                         String.format("최근 14일 클릭 %d회·광고비 %,d원. %s", q.clk(), q.cost(), x.getValue()), status));
+            }
+        }
+    }
+
+    /** 총괄이 끌 수 있는 키워드: 맡은 캠페인의 켜진 키워드 전부. */
+    static Map<String, KeywordFact> activeKeywords(List<CampaignFacts> facts) {
+        Map<String, KeywordFact> map = new LinkedHashMap<>();
+        facts.forEach(f -> f.keywords().stream().filter(KeywordFact::active).forEach(k -> map.put(k.nccKeywordId(), k)));
+        return map;
+    }
+
+    /** 클릭 1회 최대 금액. 실시간 입찰이 다음 시각부터 이 상한 안에서 목표 순위를 따라간다. */
+    private void applyMaxCpc(AccountScope scope, Director director, List<CampaignFacts> facts, List<ActionRecord> actions) {
+        for (Map.Entry<String, Long> e : director.maxCpc().entrySet()) {
+            CampaignFacts f = facts.stream().filter(x -> x.nccCampaignId().equals(e.getKey())).findFirst().orElse(null);
+            if (f == null || e.getValue() == null || e.getValue() <= 0) {
+                continue;
+            }
+            long next = clampMaxCpc(f.maxCpc(), e.getValue(), f.targetCpa());
+            if (next == f.maxCpc()) {
+                continue;
+            }
+            tx.executeWithoutResult(s -> campaignRepository.findByAdAccountIdAndNccCampaignId(scope.id(), f.nccCampaignId())
+                    .ifPresent(c -> c.changeMaxCpc(next)));
+            String reason = director.otherReason().getOrDefault("maxCpc:" + f.nccCampaignId(), "");
+            if (next != e.getValue()) {
+                reason += String.format(" (요청 %,d원은 한도 밖이라 %,d원으로 맞춤)", e.getValue(), next);
+            }
+            actions.add(new ActionRecord(TYPE_MAX_CPC, f.name(), "클릭 1회 최대 금액", won(f.maxCpc()), won(next), reason, APPLIED));
+        }
+    }
+
+    /** 한 번에 현재의 0.5~2배, 300원 ~ min(2만 원, 목표 전환당 비용의 1/5). 현재 값이 없으면 5천 원까지. */
+    static long clampMaxCpc(long current, long wanted, long targetCpa) {
+        long upper = Math.min(MAX_MAX_CPC, Math.max(MIN_MAX_CPC, targetCpa / 5));
+        long lo = current > 0 ? Math.max(MIN_MAX_CPC, current / 2) : MIN_MAX_CPC;
+        long hi = current > 0 ? Math.min(upper, current * 2) : Math.min(upper, 5_000);
+        long v = Math.max(lo, Math.min(hi, wanted));
+        return v / 10 * 10;
+    }
+
+    private void applyNightOff(AccountScope scope, Director director, List<CampaignFacts> facts, List<ActionRecord> actions) {
+        for (Map.Entry<String, Boolean> e : director.nightOff().entrySet()) {
+            CampaignFacts f = facts.stream().filter(x -> x.nccCampaignId().equals(e.getKey())).findFirst().orElse(null);
+            if (f == null || e.getValue() == null || f.nightOff() == e.getValue()) {
+                continue;
+            }
+            boolean on = e.getValue();
+            tx.executeWithoutResult(s -> campaignRepository.findByAdAccountIdAndNccCampaignId(scope.id(), f.nccCampaignId())
+                    .ifPresent(c -> c.changeNightOff(on)));
+            actions.add(new ActionRecord(TYPE_NIGHT, f.name(), "새벽 0~7시", on ? "노출" : "차단", on ? "차단" : "노출",
+                    director.otherReason().getOrDefault("night:" + f.nccCampaignId(), ""), APPLIED));
+        }
+    }
+
+    private void applyAdds(AccountScope scope, Director director, List<CampaignFacts> facts, boolean dry,
+            List<ActionRecord> actions) {
+        Set<String> registered = keywordRepository.findByAdAccountId(scope.id()).stream()
+                .map(k -> CampaignFactsService.norm(k.getKeyword())).collect(Collectors.toCollection(HashSet::new));
+        int done = 0;
+        for (NewKeywordPlan plan : director.adds()) {
+            if (done >= MAX_ADDS) {
+                break;
+            }
+            CampaignFacts f = facts.stream().filter(x -> x.nccCampaignId().equals(plan.campaignId())).findFirst().orElse(null);
+            String kw = plan.keyword() == null ? "" : plan.keyword().replace(" ", "");
+            if (f == null || kw.length() < 2 || kw.length() > 25 || registered.contains(CampaignFactsService.norm(kw))
+                    || forbidden(f, kw)) {
+                continue;
+            }
+            AgentTeamDtos.AdgroupFact group = f.adgroups().stream().filter(g -> g.nccAdgroupId().equals(plan.adgroupId()))
+                    .findFirst().orElse(null);
+            if (group == null) {
+                continue;
+            }
+            done++;
+            registered.add(CampaignFactsService.norm(kw));
+            String status = DRY;
+            if (!dry) {
+                try {
+                    var created = scope.client().createKeywords(group.nccAdgroupId(),
+                            List.of(new com.marketingagent.integration.naver.SearchAdClient.NewKeyword(kw, null)));
+                    tx.executeWithoutResult(s -> created.forEach(k -> keywordRepository.save(new com.marketingagent.domain.ads.AdKeyword(
+                            scope.id(), k.nccKeywordId(), k.nccAdgroupId(), k.keyword(), k.status(), k.bidAmt(), k.useGroupBidAmt()))));
+                    status = created.isEmpty() ? FAILED : APPLIED;
+                } catch (RuntimeException ex) {
+                    log.warn("키워드 추가 실패: {} {}", kw, ex.getMessage());
+                    status = FAILED;
+                }
+            }
+            actions.add(new ActionRecord(TYPE_ADD, f.name(), kw, "-", group.name() + " (그룹 입찰 " + won(group.bid()) + ")",
+                    plan.reason(), status));
+        }
+    }
+
+    /** 업체 설명에 '중고'를 다루지 않는다고 적혀 있으면 중고 키워드는 넣지 않는다. */
+    static boolean forbidden(CampaignFacts f, String keyword) {
+        String note = f.businessNote() == null ? "" : f.businessNote();
+        return keyword.contains("중고") && !note.contains("중고차 판매");
+    }
+
+    /** 맡은 캠페인의 광고그룹 노출 매체를 '검색 매체만'으로 유지한다(콘텐츠 매체로 돈이 새는 것을 막음). */
+    private void ensureSearchOnly(AccountScope scope, List<CampaignFacts> facts, boolean dry, List<ActionRecord> actions) {
+        if (dry) {
+            return;
+        }
+        for (CampaignFacts f : facts) {
+            for (AgentTeamDtos.AdgroupFact g : f.adgroups()) {
+                try {
+                    if (scope.client().ensureSearchOnlyMedia(g.nccAdgroupId())) {
+                        actions.add(new ActionRecord(TYPE_MEDIA, f.name(), g.name(), "전체 매체", "검색 매체만",
+                                "콘텐츠 매체 노출은 검색 의도가 없어 클릭만 나고 문의로 이어지지 않으므로 검색 매체로만 노출합니다.", APPLIED));
+                    }
+                } catch (RuntimeException ex) {
+                    log.warn("노출 매체 변경 실패: {} {}", g.name(), ex.getMessage());
+                }
             }
         }
     }

@@ -53,6 +53,14 @@ public class AdCampaign extends BaseEntity {
     @Column(name = "lead_source", length = 40)
     private String leadSource;
 
+    /** 에이전트 팀 판단: 새벽(기본 0~7시)에 캠페인을 끈다. 동기화로 덮어쓰지 않는다. */
+    @Column(name = "night_off", nullable = false)
+    private boolean nightOff;
+
+    /** 새벽 차단으로 지금 에이전트 팀이 꺼 둔 상태인지. 아침에 이 표시가 있는 것만 다시 켠다. */
+    @Column(name = "night_paused", nullable = false)
+    private boolean nightPaused;
+
     public AdCampaign(Long adAccountId, String nccCampaignId, String name, String campaignTp,
             String status, Long dailyBudget) {
         this.adAccountId = adAccountId;
@@ -80,5 +88,18 @@ public class AdCampaign extends BaseEntity {
 
     public void changeTargetCpa(Long targetCpa) {
         this.targetCpa = targetCpa != null && targetCpa > 0 ? targetCpa : null;
+    }
+
+    public void changeNightOff(boolean nightOff) {
+        this.nightOff = nightOff;
+    }
+
+    public void markNightPaused(boolean nightPaused) {
+        this.nightPaused = nightPaused;
+    }
+
+    /** 0 이하는 "계정 기본값을 따른다"로 저장한다. */
+    public void changeMaxCpc(Long maxCpc) {
+        this.maxCpc = maxCpc != null && maxCpc > 0 ? maxCpc : null;
     }
 }

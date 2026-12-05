@@ -13,7 +13,7 @@ import java.util.Map;
 /** AI 팀들에게 줄 근거 자료를 글로 정리한다. 모든 팀이 같은 자료를 본다. */
 final class AgentTeamFactsText {
 
-    static final int KEYWORD_LINES = 25;
+    static final int KEYWORD_LINES = 40;
 
     private AgentTeamFactsText() {}
 
@@ -25,6 +25,12 @@ final class AgentTeamFactsText {
             b.append("상품·고객: ").append(f.businessNote() == null ? "(설명 없음)" : f.businessNote()).append('\n');
             b.append(String.format("상태 %s · 일예산 %,d원 · 목표 전환당 비용 %,d원(%s)%n", f.status(), f.dailyBudget(), f.targetCpa(),
                     f.targetCpaSource()));
+            b.append(String.format("클릭 1회 최대 금액(실시간 입찰 상한): %,d원(%s) · 새벽 0~7시 차단: %s%n", f.maxCpc(), f.maxCpcSource(),
+                    f.nightOff() ? "켜짐" : "꺼짐"));
+            b.append("광고그룹: ");
+            f.adgroups().forEach(g -> b.append(String.format("%s(adgroupId %s, 그룹입찰 %,d원, 키워드 %d개 중 켜짐 %d); ", g.name(), g.nccAdgroupId(),
+                    g.bid(), g.keywords(), g.activeKeywords())));
+            b.append('\n');
             line(b, "오늘(지금까지)", f.today());
             line(b, "어제", f.yesterday());
             line(b, "최근 7일", f.last7());
@@ -38,9 +44,14 @@ final class AgentTeamFactsText {
             b.append("일별(최근 14일, 날짜 광고비/클릭/문의): ");
             f.days().forEach(d -> b.append(String.format("%s %,d/%d/%d; ", d.date().toString().substring(5), d.cost(), d.clk(), d.leads())));
             b.append('\n');
-            b.append("키워드(최근 14일, 광고비순): 키워드 | 광고그룹 | 상태 | 입찰가 | 노출 | 클릭 | 광고비 | 평균순위 | 문의 | 전환\n");
-            f.keywords().stream().limit(KEYWORD_LINES).forEach(k -> b.append(String.format("- %s | %s | %s | %,d | %d | %d | %,d | %.1f | %d | %d%n",
-                    k.keyword(), k.adgroup(), k.status(), k.bid(), k.imp(), k.clk(), k.cost(), k.avgRank(), k.leads(), k.conversions())));
+            b.append("키워드(최근 14일, 광고비순): keywordId | 키워드 | 광고그룹 | 상태 | 입찰가 | 노출 | 클릭 | 광고비 | 평균순위 | 문의 | 전환\n");
+            f.keywords().stream().limit(KEYWORD_LINES).forEach(k -> b.append(String.format("- %s | %s | %s | %s | %,d | %d | %d | %,d | %.1f | %d | %d%n",
+                    k.nccKeywordId(), k.keyword(), k.adgroup(), k.status(), k.bid(), k.imp(), k.clk(), k.cost(), k.avgRank(), k.leads(), k.conversions())));
+            String others = f.keywords().stream().skip(KEYWORD_LINES).filter(KeywordFact::active)
+                    .map(k -> k.keyword() + "(" + k.nccKeywordId() + ")").collect(java.util.stream.Collectors.joining(", "));
+            if (!others.isEmpty()) {
+                b.append("그 밖의 켜진 키워드(14일 실적 거의 없음): ").append(others).append('\n');
+            }
             long idle = f.keywords().stream().filter(KeywordFact::active).filter(k -> k.imp() == 0).count();
             b.append(String.format("(활성 키워드 중 14일 노출 0회: %d개, 전체 키워드 %d개)%n", idle, f.keywords().size()));
             b.append("실제 검색어(최근 14일, 광고비순): ");

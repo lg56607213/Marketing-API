@@ -10,6 +10,9 @@ import com.marketingagent.domain.ads.KeywordStatDailyRepository;
 import com.marketingagent.domain.ads.KeywordStatHourlyRepository;
 import com.marketingagent.domain.ads.SearchQueryDailyRepository;
 import com.marketingagent.domain.ads.account.AccountScope;
+import com.marketingagent.domain.ads.autopilot.AutopilotGoals;
+import com.marketingagent.domain.ads.autopilot.AutopilotSettingsRepository;
+import com.marketingagent.domain.ads.agentteam.AgentTeamDtos.AdgroupFact;
 import com.marketingagent.domain.ads.agentteam.AgentTeamDtos.CampaignFacts;
 import com.marketingagent.domain.ads.agentteam.AgentTeamDtos.CompetitorFact;
 import com.marketingagent.domain.ads.agentteam.AgentTeamDtos.DayFact;
@@ -55,12 +58,17 @@ public class CampaignFactsService {
     private final KeywordStatHourlyRepository hourlyRepository;
     private final SearchQueryDailyRepository queryRepository;
     private final LeadRepository leadRepository;
+    private final AutopilotGoals goals;
+    private final AutopilotSettingsRepository settingsRepository;
     private final long defaultTargetCpa;
 
     public CampaignFactsService(AdCampaignRepository campaignRepository, AdGroupRepository adgroupRepository,
             AdKeywordRepository keywordRepository, KeywordStatDailyRepository dailyRepository,
             KeywordStatHourlyRepository hourlyRepository, SearchQueryDailyRepository queryRepository,
-            LeadRepository leadRepository, @Value("${app.agent-team.default-target-cpa:100000}") long defaultTargetCpa) {
+            LeadRepository leadRepository, AutopilotGoals goals, AutopilotSettingsRepository settingsRepository,
+            @Value("${app.agent-team.default-target-cpa:100000}") long defaultTargetCpa) {
+        this.goals = goals;
+        this.settingsRepository = settingsRepository;
         this.campaignRepository = campaignRepository;
         this.adgroupRepository = adgroupRepository;
         this.keywordRepository = keywordRepository;
@@ -94,6 +102,7 @@ public class CampaignFactsService {
         List<Lead> leads = leadRepository.findByAdAccountIdAndReceivedAtGreaterThanEqualOrderByReceivedAtDesc(accountId,
                 since.atStartOfDay());
 
+        AutopilotGoals.Ceiling ceiling = goals.ceiling(accountId, settingsRepository.findByAdAccountId(accountId).orElse(null));
         List<String> accountNotes = new ArrayList<>();
         Map<String, StatRow> todayStats = new HashMap<>();
         try {
@@ -166,6 +175,17 @@ public class CampaignFactsService {
                     : c.getBreakEvenCpa() != null && c.getBreakEvenCpa() > 0 ? "캠페인 손익분기"
                     : scope.account().getTargetCpa() != null && scope.account().getTargetCpa() > 0 ? "계정 목표" : "기본값(설정 전)";
 
+            List<AdgroupFact> groupFacts = cGroups.values().stream()
+                    .filter(g -> g.getStatus() == null || !g.getStatus().contains("DELETED"))
+                    .sorted(Comparator.comparing(AdGroup::getName))
+                    .map(g -> new AdgroupFact(g.getNccAdgroupId(), g.getName(), g.getStatus(), n(g.getBidAmt()),
+                            (int) kws.stream().filter(k -> g.getNccAdgroupId().equals(k.nccAdgroupId())).count(),
+                            (int) kws.stream().filter(k -> g.getNccAdgroupId().equals(k.nccAdgroupId()) && k.active()).count()))
+                    .toList();
+            long effectiveMaxCpc = c.getMaxCpc() != null && c.getMaxCpc() > 0 ? c.getMaxCpc()
+                    : groupFacts.isEmpty() ? ceiling.base() : ceiling.of(groupFacts.get(0).nccAdgroupId());
+            String maxCpcSource = c.getMaxCpc() != null && c.getMaxCpc() > 0 ? "캠페인 설정" : "손익분기·계정 기본값 계산";
+
             Lead first = leadRepository.findFirstByAdAccountIdAndNccCampaignIdOrderByReceivedAtAsc(accountId, cid);
             if (c.getLeadSource() == null || c.getLeadSource().isBlank()) {
                 notes.add("이 캠페인은 사이트 문의 연결(lead_source)이 없어 문의 수를 셀 수 없습니다.");
@@ -182,7 +202,8 @@ public class CampaignFactsService {
                     plus(sum(points, leadsByDay, monthStart, yesterday), todayTotals),
                     first != null ? first.getReceivedAt() : null,
                     leadRepository.countByAdAccountIdAndNccCampaignId(accountId, cid),
-                    days, kws, queries, competitors(scope, kws, previousRank1, notes), hours, notes));
+                    days, kws, queries, competitors(scope, kws, previousRank1, notes), hours, notes,
+                    effectiveMaxCpc, maxCpcSource, c.isNightOff(), groupFacts));
         }
         return result;
     }

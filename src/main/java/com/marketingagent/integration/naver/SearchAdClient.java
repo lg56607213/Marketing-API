@@ -62,6 +62,19 @@ public interface SearchAdClient {
      */
     long updateCampaignDailyBudget(String nccCampaignId, long dailyBudget);
 
+    /** 캠페인을 끄거나 켠다(userLock). 에이전트 팀의 새벽 차단이 쓴다. */
+    default void setCampaignPaused(String nccCampaignId, boolean paused) {
+    }
+
+    /**
+     * 광고그룹 노출 매체를 '검색 매체만'(네이버 검색 + 검색 파트너, 콘텐츠 매체 제외)으로 맞춘다.
+     *
+     * @return 바꿨으면 true, 이미 검색 매체만이면 false
+     */
+    default boolean ensureSearchOnlyMedia(String nccAdgroupId) {
+        return false;
+    }
+
     /** 키워드 노출을 끄거나 켠다. 자동 운영 또는 사용자 승인을 거친 건에서만 호출해야 한다. */
     void setKeywordPaused(String nccKeywordId, String nccAdgroupId, boolean paused);
 

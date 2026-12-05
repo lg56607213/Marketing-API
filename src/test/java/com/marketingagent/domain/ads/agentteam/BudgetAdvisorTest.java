@@ -18,7 +18,7 @@ class BudgetAdvisorTest {
     private static CampaignFacts facts(long dailyBudget, long target, Totals last7, Totals last14) {
         return new CampaignFacts("cmp-1", "Mytruck", null, "ELIGIBLE", dailyBudget, target, "기본값(설정 전)", Totals.EMPTY,
                 Totals.EMPTY, last7, last14, last14, last14, null, 0, List.of(), List.of(), List.of(), List.of(),
-                new HourShare(0, 0, 0, 0, 0), List.of());
+                new HourShare(0, 0, 0, 0, 0), List.of(), 3000, "계산", false, List.of());
     }
 
     @Test
