@@ -11,6 +11,9 @@ public interface AdCampaignRepository extends JpaRepository<AdCampaign, Long> {
     Optional<AdCampaign> findByAdAccountIdAndNccCampaignId(Long adAccountId, String nccCampaignId);
     List<AdCampaign> findByAdAccountIdOrderByNameAsc(Long adAccountId);
 
+    /** 사이트 문의를 받을 캠페인. 사이트가 보내는 source 값으로 찾는다. */
+    List<AdCampaign> findByLeadSource(String leadSource);
+
     @Modifying
     @Query("delete from AdCampaign x where x.adAccountId = :accountId")
     void deleteAllByAccount(@Param("accountId") Long accountId);

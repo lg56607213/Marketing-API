@@ -1,0 +1,501 @@
+package com.marketingagent.domain.ads.agentteam;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.marketingagent.ai.AiProvider;
+import com.marketingagent.ai.AiRequest;
+import com.marketingagent.ai.stub.StubAiProvider;
+import com.marketingagent.domain.ads.AdCampaignRepository;
+import com.marketingagent.domain.ads.AdGroup;
+import com.marketingagent.domain.ads.AdGroupRepository;
+import com.marketingagent.domain.ads.AdKeywordRepository;
+import com.marketingagent.domain.ads.BidPolicyProperties;
+import com.marketingagent.domain.ads.account.AccountScope;
+import com.marketingagent.domain.ads.account.AdAccountService;
+import com.marketingagent.domain.ads.agentteam.AgentTeamDtos.ActionRecord;
+import com.marketingagent.domain.ads.agentteam.AgentTeamDtos.BudgetAdvice;
+import com.marketingagent.domain.ads.agentteam.AgentTeamDtos.CampaignFacts;
+import com.marketingagent.domain.ads.agentteam.AgentTeamDtos.CompetitorFact;
+import com.marketingagent.domain.ads.agentteam.AgentTeamDtos.KeywordFact;
+import com.marketingagent.domain.ads.agentteam.AgentTeamDtos.QueryFact;
+import com.marketingagent.domain.ads.agentteam.AgentTeamDtos.RunListItem;
+import com.marketingagent.domain.ads.agentteam.AgentTeamDtos.RunResult;
+import com.marketingagent.domain.ads.agentteam.AgentTeamDtos.TeamReport;
+import com.marketingagent.domain.ads.agentteam.AgentTeamDtos.Totals;
+import com.marketingagent.domain.ads.report.ReportMailer;
+import com.marketingagent.domain.ads.report.ReportSettings;
+import com.marketingagent.domain.ads.report.ReportSettingsRepository;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * 마케팅 에이전트 팀. 정해진 시각마다 캠페인(사업)별 근거 수치를 모으고, 기획팀·마케팅팀·자금관리팀이 보고하면
+ * 총괄기획자가 종합해 무엇을 실행할지 정하고 실행한 뒤 메일로 보고한다.
+ *
+ * <p>지키는 선:
+ * <ul>
+ *   <li>숫자는 코드가 계산하고 AI 는 판단과 글만 쓴다. 예산 금액은 {@link BudgetAdvisor} 규칙이 정하고 총괄은 적용 여부만 고른다.</li>
+ *   <li>키워드 중지·제외는 코드가 고른 후보 안에서만, 한 번에 중지 5개·제외 10개까지.</li>
+ *   <li>캠페인 삭제·일예산 증액 폭 확대 같은 일은 하지 않는다. 입찰가는 기존 실시간 입찰(매시간)이 맡는다.</li>
+ *   <li>서버가 dry-run 이면 판단과 기록만 하고 네이버에는 반영하지 않는다.</li>
+ *   <li>AI 를 쓸 수 없으면 규칙만으로 예산 판단을 적용하고, 그 사실을 보고에 적는다.</li>
+ * </ul>
+ */
+@Slf4j
+@Service
+public class AgentTeamService {
+
+    static final String TYPE_BUDGET = "일예산";
+    static final String TYPE_PAUSE = "키워드 중지";
+    static final String TYPE_EXCLUDE = "제외 키워드";
+    static final String APPLIED = "반영됨";
+    static final String DRY = "기록만";
+    static final String FAILED = "실패";
+    static final int MAX_PAUSES = 5;
+    static final int MAX_EXCLUDES = 10;
+    static final int PAUSE_MIN_CLICKS = 5;
+    static final long PAUSE_MIN_COST = 30_000;
+    static final long EXCLUDE_MIN_COST = 3_000;
+
+    private final AdAccountService accountService;
+    private final CampaignFactsService factsService;
+    private final AgentTeamRunRepository runRepository;
+    private final AdCampaignRepository campaignRepository;
+    private final AdGroupRepository adgroupRepository;
+    private final AdKeywordRepository keywordRepository;
+    private final ReportSettingsRepository reportSettingsRepository;
+    private final ReportMailer mailer;
+    private final AgentTeamMail mail;
+    private final AiProvider aiProvider;
+    private final BidPolicyProperties policy;
+    private final ObjectMapper objectMapper;
+    private final TransactionTemplate tx;
+
+    public AgentTeamService(AdAccountService accountService, CampaignFactsService factsService,
+            AgentTeamRunRepository runRepository, AdCampaignRepository campaignRepository,
+            AdGroupRepository adgroupRepository, AdKeywordRepository keywordRepository,
+            ReportSettingsRepository reportSettingsRepository, ReportMailer mailer, AgentTeamMail mail,
+            AiProvider aiProvider, BidPolicyProperties policy, ObjectMapper objectMapper,
+            PlatformTransactionManager transactionManager) {
+        this.accountService = accountService;
+        this.factsService = factsService;
+        this.runRepository = runRepository;
+        this.campaignRepository = campaignRepository;
+        this.adgroupRepository = adgroupRepository;
+        this.keywordRepository = keywordRepository;
+        this.reportSettingsRepository = reportSettingsRepository;
+        this.mailer = mailer;
+        this.mail = mail;
+        this.aiProvider = aiProvider;
+        this.policy = policy;
+        this.objectMapper = objectMapper;
+        this.tx = new TransactionTemplate(transactionManager);
+    }
+
+    /**
+     * 한 번 돈다.
+     *
+     * @param trigger   SCHEDULE / MANUAL
+     * @param forceMail true 면 실행한 것이 없어도 메일을 보낸다(정기 아침 보고·수동 요청)
+     */
+    public RunResult run(Long accountId, String trigger, boolean forceMail) {
+        AccountScope scope = accountService.scope(accountId);
+        LocalDateTime now = LocalDateTime.now();
+        List<RunResult> history = recent(scope.id());
+
+        List<CampaignFacts> facts = factsService.collect(scope, now, previousRank1(history));
+        List<BudgetAdvice> advice = new ArrayList<>();
+        for (CampaignFacts f : facts) {
+            LastChange last = lastBudgetChange(history, f.nccCampaignId());
+            advice.add(BudgetAdvisor.advise(f, now, last.at(), last.cut()));
+        }
+        Map<String, KeywordFact> pauseCandidates = pauseCandidates(facts);
+        Map<String, List<QueryFact>> excludeCandidates = excludeCandidates(facts);
+
+        String factsText = AgentTeamFactsText.render(facts, advice, pauseCandidates.values(), excludeCandidates);
+        boolean aiAvailable = !(aiProvider instanceof StubAiProvider);
+        List<TeamReport> reports = new ArrayList<>();
+        reports.add(team("마케팅 기획팀", AgentTeamPrompts.PLANNING, factsText, aiAvailable, () -> fallbackPlanning(facts)));
+        reports.add(team("마케팅팀", AgentTeamPrompts.MARKETING, factsText, aiAvailable, () -> fallbackMarketing(facts)));
+        reports.add(team("자금관리팀", AgentTeamPrompts.FINANCE, factsText, aiAvailable, () -> fallbackFinance(advice)));
+
+        Director director = direct(factsText, reports, aiAvailable, advice);
+        boolean dry = policy.dryRun();
+        List<ActionRecord> actions = new ArrayList<>();
+        applyBudgets(scope, advice, director, dry, actions);
+        applyPauses(scope, director, pauseCandidates, dry, actions);
+        applyExcludes(scope, director, excludeCandidates, facts, dry, actions);
+
+        List<String> todo = new ArrayList<>(director.todo());
+        facts.forEach(f -> f.dataNotes().forEach(n -> todo.add("[" + f.name() + "] " + n)));
+        reports.add(new TeamReport("총괄기획자", director.summary(), List.of()));
+
+        long applied = actions.stream().filter(a -> APPLIED.equals(a.status())).count();
+        String summary = summarize(facts, actions);
+        RunResult result = new RunResult(null, now, trigger, summary, facts, advice, reports, actions, todo,
+                director.aiUsed(), false, null);
+
+        boolean mailIt = forceMail || applied > 0;
+        String mailNote = null;
+        boolean mailed = false;
+        if (mailIt) {
+            List<String> to = reportSettingsRepository.findByAdAccountId(scope.id()).map(ReportSettings::recipientList)
+                    .orElse(List.of());
+            if (to.isEmpty()) {
+                mailNote = "보고 메일 받는 사람이 설정되지 않아 보내지 않았습니다.";
+            } else if (!mailer.configured()) {
+                mailNote = "메일 서버가 설정되지 않아 보내지 않았습니다.";
+            } else {
+                try {
+                    AgentTeamMail.Mail m = mail.build(scope.account().getName(), result);
+                    mailer.send(to, m.subject(), m.html());
+                    mailed = true;
+                    mailNote = String.join(", ", to) + " 로 보냈습니다.";
+                } catch (RuntimeException e) {
+                    log.error("에이전트 팀 보고 메일 실패: {}", e.getMessage());
+                    mailNote = "메일 발송 실패: " + e.getMessage();
+                }
+            }
+        }
+        RunResult saved = new RunResult(null, now, trigger, summary, facts, advice, reports, actions, todo,
+                director.aiUsed(), mailed, mailNote);
+        AgentTeamRun run = runRepository.save(new AgentTeamRun(scope.id(), now, trigger, summary, (int) applied, mailed,
+                toJson(saved)));
+        log.info("에이전트 팀 실행: 계정 {} {} (반영 {}건, 메일 {})", scope.id(), summary, applied, mailed);
+        return withId(saved, run.getId());
+    }
+
+    public List<RunListItem> runs(Long accountId) {
+        AccountScope scope = accountService.scope(accountId);
+        return runRepository.findTop20ByAdAccountIdOrderByIdDesc(scope.id()).stream()
+                .map(r -> new RunListItem(r.getId(), r.getRanAt(), r.getRunTrigger(), r.getSummary(),
+                        r.getActionsApplied(), r.isMailed()))
+                .toList();
+    }
+
+    public RunResult detail(Long accountId, Long runId) {
+        AccountScope scope = accountService.scope(accountId);
+        AgentTeamRun run = runRepository.findById(runId)
+                .filter(r -> r.getAdAccountId().equals(scope.id()))
+                .orElseThrow(() -> new com.marketingagent.common.exception.BadRequestException("기록을 찾을 수 없습니다."));
+        return withId(fromJson(run.getContentJson()), run.getId());
+    }
+
+    // --- 후보 ---
+
+    /** 최근 14일 클릭 5회·광고비 3만 원 이상인데 문의·전환이 없는 활성 키워드. */
+    static Map<String, KeywordFact> pauseCandidates(List<CampaignFacts> facts) {
+        Map<String, KeywordFact> result = new LinkedHashMap<>();
+        for (CampaignFacts f : facts) {
+            f.keywords().stream()
+                    .filter(KeywordFact::active)
+                    .filter(k -> k.clk() >= PAUSE_MIN_CLICKS && k.cost() >= PAUSE_MIN_COST && k.leads() == 0 && k.conversions() == 0)
+                    .limit(10)
+                    .forEach(k -> result.put(k.nccKeywordId(), k));
+        }
+        return result;
+    }
+
+    /** 최근 14일 광고비 3천 원 이상 쓴 검색어 중 등록 키워드가 아닌 것. */
+    static Map<String, List<QueryFact>> excludeCandidates(List<CampaignFacts> facts) {
+        Map<String, List<QueryFact>> result = new LinkedHashMap<>();
+        for (CampaignFacts f : facts) {
+            Set<String> registered = f.keywords().stream().map(k -> CampaignFactsService.norm(k.keyword()))
+                    .collect(Collectors.toSet());
+            List<QueryFact> list = f.queries().stream()
+                    .filter(q -> q.cost() >= EXCLUDE_MIN_COST && !registered.contains(CampaignFactsService.norm(q.query())))
+                    .toList();
+            if (!list.isEmpty()) {
+                result.put(f.nccCampaignId(), list);
+            }
+        }
+        return result;
+    }
+
+    // --- 팀 보고 ---
+
+    private TeamReport team(String name, String system, String factsText, boolean aiAvailable,
+            java.util.function.Supplier<TeamReport> fallback) {
+        if (!aiAvailable) {
+            return fallback.get();
+        }
+        try {
+            JsonNode node = json(aiProvider.generate(new AiRequest(system, "[자료]\n" + factsText, null)).content());
+            List<String> points = new ArrayList<>();
+            node.path("points").forEach(p -> points.add(p.asText()));
+            return new TeamReport(name, node.path("summary").asText(""), points);
+        } catch (RuntimeException e) {
+            log.warn("{} AI 보고 실패: {}", name, e.getMessage());
+            TeamReport fb = fallback.get();
+            return new TeamReport(name, fb.summary() + " (AI 응답 실패로 규칙 보고로 대신함)", fb.points());
+        }
+    }
+
+    record Director(String summary, Map<String, Boolean> budget, Map<String, String> budgetReason,
+            Map<String, String> pause, Map<String, Map<String, String>> exclude, List<String> todo, boolean aiUsed) {}
+
+    private Director direct(String factsText, List<TeamReport> reports, boolean aiAvailable, List<BudgetAdvice> advice) {
+        if (aiAvailable) {
+            try {
+                StringBuilder user = new StringBuilder("[자료]\n").append(factsText).append("\n[팀 보고]\n");
+                for (TeamReport r : reports) {
+                    user.append("## ").append(r.team()).append('\n').append(r.summary()).append('\n');
+                    r.points().forEach(p -> user.append("- ").append(p).append('\n'));
+                }
+                JsonNode node = json(aiProvider.generate(new AiRequest(AgentTeamPrompts.DIRECTOR, user.toString(), null)).content());
+                Map<String, Boolean> budget = new HashMap<>();
+                Map<String, String> budgetReason = new HashMap<>();
+                node.path("budget").forEach(b -> {
+                    budget.put(b.path("campaignId").asText(), b.path("apply").asBoolean(false));
+                    budgetReason.put(b.path("campaignId").asText(), b.path("reason").asText(""));
+                });
+                Map<String, String> pause = new LinkedHashMap<>();
+                node.path("pause").forEach(p -> pause.put(p.path("keywordId").asText(), p.path("reason").asText("")));
+                Map<String, Map<String, String>> exclude = new LinkedHashMap<>();
+                node.path("exclude").forEach(x -> exclude.computeIfAbsent(x.path("campaignId").asText(), k -> new LinkedHashMap<>())
+                        .put(x.path("query").asText(), x.path("reason").asText("")));
+                List<String> todo = new ArrayList<>();
+                node.path("todo").forEach(t -> todo.add(t.asText()));
+                return new Director(node.path("summary").asText(""), budget, budgetReason, pause, exclude, todo, true);
+            } catch (RuntimeException e) {
+                log.warn("총괄기획자 AI 판단 실패: {}", e.getMessage());
+            }
+        }
+        // AI 없이: 예산 규칙만 적용한다. 키워드 중지·제외는 사람 판단이 필요해 하지 않는다.
+        Map<String, Boolean> budget = new HashMap<>();
+        advice.forEach(a -> budget.put(a.nccCampaignId(), a.changes()));
+        String summary = advice.stream().map(a -> a.campaign() + ": " + a.verdict() + " — " + a.reason())
+                .collect(Collectors.joining(" "));
+        return new Director("AI 판단을 쓸 수 없어 예산 규칙만 적용했습니다. " + summary, budget, Map.of(), Map.of(), Map.of(),
+                List.of(), false);
+    }
+
+    // --- 실행 ---
+
+    private void applyBudgets(AccountScope scope, List<BudgetAdvice> advice, Director director, boolean dry,
+            List<ActionRecord> actions) {
+        for (BudgetAdvice a : advice) {
+            if (!a.changes()) {
+                continue;
+            }
+            String reason = a.reason() + (director.budgetReason().containsKey(a.nccCampaignId())
+                    && !director.budgetReason().get(a.nccCampaignId()).isBlank()
+                    ? " / 총괄: " + director.budgetReason().get(a.nccCampaignId()) : "");
+            if (!Boolean.TRUE.equals(director.budget().get(a.nccCampaignId()))) {
+                actions.add(new ActionRecord(TYPE_BUDGET, a.campaign(), a.campaign(), won(a.currentDailyBudget()),
+                        won(a.recommendedDailyBudget()), reason, "보류"));
+                continue;
+            }
+            String status = DRY;
+            if (!dry) {
+                try {
+                    long appliedBudget = scope.client().updateCampaignDailyBudget(a.nccCampaignId(), a.recommendedDailyBudget());
+                    tx.executeWithoutResult(s -> campaignRepository.findByAdAccountIdAndNccCampaignId(scope.id(), a.nccCampaignId())
+                            .ifPresent(c -> c.update(c.getName(), c.getCampaignTp(), c.getStatus(), appliedBudget)));
+                    status = APPLIED;
+                } catch (RuntimeException e) {
+                    log.error("에이전트 팀 일예산 변경 실패: {}", a.campaign(), e);
+                    status = FAILED;
+                }
+            }
+            actions.add(new ActionRecord(TYPE_BUDGET, a.campaign(), a.campaign(), won(a.currentDailyBudget()),
+                    won(a.recommendedDailyBudget()), reason, status));
+        }
+    }
+
+    private void applyPauses(AccountScope scope, Director director, Map<String, KeywordFact> candidates, boolean dry,
+            List<ActionRecord> actions) {
+        int done = 0;
+        for (Map.Entry<String, String> e : director.pause().entrySet()) {
+            KeywordFact k = candidates.get(e.getKey());
+            if (k == null || done >= MAX_PAUSES) {
+                continue;
+            }
+            done++;
+            String status = DRY;
+            if (!dry) {
+                try {
+                    scope.client().setKeywordPaused(k.nccKeywordId(), k.nccAdgroupId(), true);
+                    tx.executeWithoutResult(s -> keywordRepository.findByAdAccountIdAndNccKeywordId(scope.id(), k.nccKeywordId())
+                            .ifPresent(found -> found.update(found.getKeyword(), "PAUSED", found.getBidAmt(), found.getUseGroupBidAmt())));
+                    status = APPLIED;
+                } catch (RuntimeException ex) {
+                    log.error("에이전트 팀 키워드 중지 실패: {}", k.keyword(), ex);
+                    status = FAILED;
+                }
+            }
+            actions.add(new ActionRecord(TYPE_PAUSE, k.adgroup(), k.keyword(), "켜짐", "꺼짐",
+                    String.format("최근 14일 클릭 %d회·광고비 %,d원, 문의 0건. %s", k.clk(), k.cost(), e.getValue()), status));
+        }
+    }
+
+    private void applyExcludes(AccountScope scope, Director director, Map<String, List<QueryFact>> candidates,
+            List<CampaignFacts> facts, boolean dry, List<ActionRecord> actions) {
+        int done = 0;
+        for (Map.Entry<String, Map<String, String>> byCampaign : director.exclude().entrySet()) {
+            String cid = byCampaign.getKey();
+            Map<String, QueryFact> allowed = candidates.getOrDefault(cid, List.of()).stream()
+                    .collect(Collectors.toMap(q -> CampaignFactsService.norm(q.query()), q -> q, (a, b) -> a));
+            String campaignName = facts.stream().filter(f -> f.nccCampaignId().equals(cid)).map(CampaignFacts::name)
+                    .findFirst().orElse(cid);
+            List<AdGroup> groups = adgroupRepository.findByAdAccountIdAndNccCampaignIdOrderByNameAsc(scope.id(), cid).stream()
+                    .filter(g -> g.getStatus() == null || !g.getStatus().contains("DELETED"))
+                    .toList();
+            for (Map.Entry<String, String> x : byCampaign.getValue().entrySet()) {
+                QueryFact q = allowed.get(CampaignFactsService.norm(x.getKey()));
+                if (q == null || done >= MAX_EXCLUDES || groups.isEmpty()) {
+                    continue;
+                }
+                done++;
+                String status = DRY;
+                if (!dry) {
+                    int ok = 0;
+                    for (AdGroup g : groups) {
+                        try {
+                            scope.client().addRestrictedKeywords(g.getNccAdgroupId(), List.of(q.query()), "KEYWORD_PLUS_RESTRICT");
+                            ok++;
+                        } catch (RuntimeException ex) {
+                            log.warn("제외 키워드 등록 실패: {} / {} {}", g.getName(), q.query(), ex.getMessage());
+                        }
+                    }
+                    status = ok > 0 ? APPLIED : FAILED;
+                }
+                actions.add(new ActionRecord(TYPE_EXCLUDE, campaignName, q.query(), "-", "제외(광고그룹 " + groups.size() + "개)",
+                        String.format("최근 14일 클릭 %d회·광고비 %,d원. %s", q.clk(), q.cost(), x.getValue()), status));
+            }
+        }
+    }
+
+    // --- 규칙 보고(AI 를 못 쓸 때) ---
+
+    private static TeamReport fallbackPlanning(List<CampaignFacts> facts) {
+        List<String> points = new ArrayList<>();
+        for (CampaignFacts f : facts) {
+            f.keywords().stream().filter(k -> k.cost() > 0).limit(3).forEach(k -> points.add(String.format(
+                    "[%s] %s: 14일 클릭 %d회, 광고비 %,d원, 문의 %d건", f.name(), k.keyword(), k.clk(), k.cost(), k.leads())));
+        }
+        return new TeamReport("마케팅 기획팀", "광고비 상위 키워드입니다(규칙 보고).", points);
+    }
+
+    private static TeamReport fallbackMarketing(List<CampaignFacts> facts) {
+        List<String> points = new ArrayList<>();
+        for (CampaignFacts f : facts) {
+            points.add(String.format("[%s] 새벽(0~6시) 광고비 비중 %.1f%%, 모바일 %.1f%%", f.name(), f.hours().night(), f.hours().mobile()));
+            for (CompetitorFact c : f.competitors()) {
+                if (c.previousRank1Bid() > 0 && c.rank1Bid() != c.previousRank1Bid()) {
+                    points.add(String.format("[경쟁사] %s 1위 추정 입찰가 %,d원 → %,d원", c.keyword(), c.previousRank1Bid(), c.rank1Bid()));
+                }
+            }
+        }
+        return new TeamReport("마케팅팀", "시간대·경쟁 지표입니다(규칙 보고).", points);
+    }
+
+    private static TeamReport fallbackFinance(List<BudgetAdvice> advice) {
+        return new TeamReport("자금관리팀", "예산 규칙 판단입니다(규칙 보고).",
+                advice.stream().map(a -> a.campaign() + " " + a.verdict() + ": " + a.reason()).toList());
+    }
+
+    // --- 기록 ---
+
+    private List<RunResult> recent(Long accountId) {
+        List<RunResult> list = new ArrayList<>();
+        for (AgentTeamRun r : runRepository.findTop20ByAdAccountIdOrderByIdDesc(accountId)) {
+            try {
+                list.add(fromJson(r.getContentJson()));
+            } catch (RuntimeException e) {
+                log.warn("에이전트 팀 기록을 읽지 못했습니다: {}", r.getId());
+            }
+        }
+        return list;
+    }
+
+    private static Map<String, Long> previousRank1(List<RunResult> history) {
+        Map<String, Long> map = new HashMap<>();
+        if (!history.isEmpty()) {
+            history.get(0).campaigns().forEach(f -> f.competitors().forEach(c -> {
+                if (c.rank1Bid() > 0) {
+                    map.put(c.keyword(), c.rank1Bid());
+                }
+            }));
+        }
+        return map;
+    }
+
+    record LastChange(LocalDateTime at, boolean cut) {}
+
+    static LastChange lastBudgetChange(List<RunResult> history, String nccCampaignId) {
+        for (RunResult r : history) {
+            for (BudgetAdvice a : r.budget()) {
+                if (!a.nccCampaignId().equals(nccCampaignId) || !a.changes()) {
+                    continue;
+                }
+                boolean applied = r.actions().stream().anyMatch(x -> TYPE_BUDGET.equals(x.type())
+                        && a.campaign().equals(x.campaign()) && (APPLIED.equals(x.status()) || DRY.equals(x.status())));
+                if (applied) {
+                    return new LastChange(r.ranAt(), a.recommendedDailyBudget() < a.currentDailyBudget());
+                }
+            }
+        }
+        return new LastChange(null, false);
+    }
+
+    static String summarize(List<CampaignFacts> facts, List<ActionRecord> actions) {
+        long cost = facts.stream().mapToLong(f -> f.last7().cost()).sum();
+        long results = facts.stream().mapToLong(f -> f.last7().results()).sum();
+        long applied = actions.stream().filter(a -> APPLIED.equals(a.status()) || DRY.equals(a.status())).count();
+        Set<String> types = new HashSet<>();
+        actions.stream().filter(a -> APPLIED.equals(a.status()) || DRY.equals(a.status())).forEach(a -> types.add(a.type()));
+        return String.format("최근 7일 광고비 %,d원 · 문의/전환 %d건 · 실행 %d건%s", cost, results, applied,
+                types.isEmpty() ? "" : "(" + String.join(", ", types) + ")");
+    }
+
+    private JsonNode json(String raw) {
+        int start = raw.indexOf('{');
+        int end = raw.lastIndexOf('}');
+        if (start < 0 || end <= start) {
+            throw new IllegalStateException("JSON 응답이 아닙니다");
+        }
+        try {
+            return objectMapper.readTree(raw.substring(start, end + 1));
+        } catch (Exception e) {
+            throw new IllegalStateException("JSON 을 읽지 못했습니다: " + e.getMessage());
+        }
+    }
+
+    private String toJson(RunResult result) {
+        try {
+            return objectMapper.writeValueAsString(result);
+        } catch (Exception e) {
+            throw new IllegalStateException("에이전트 팀 기록을 저장하지 못했습니다", e);
+        }
+    }
+
+    private RunResult fromJson(String json) {
+        try {
+            return objectMapper.readValue(json, RunResult.class);
+        } catch (Exception e) {
+            throw new IllegalStateException("에이전트 팀 기록을 읽지 못했습니다", e);
+        }
+    }
+
+    private static RunResult withId(RunResult r, Long id) {
+        return new RunResult(id, r.ranAt(), r.trigger(), r.summary(), r.campaigns(), r.budget(), r.reports(), r.actions(),
+                r.todo(), r.aiUsed(), r.mailed(), r.mailNote());
+    }
+
+    static String won(long v) {
+        return String.format("%,d원", v);
+    }
+
+}

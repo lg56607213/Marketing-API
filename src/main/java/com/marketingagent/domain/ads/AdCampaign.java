@@ -49,6 +49,10 @@ public class AdCampaign extends BaseEntity {
     @Column(length = 500)
     private String businessNote;
 
+    /** 이 캠페인 성과로 볼 사이트 문의의 출처 값(사이트가 보내는 source). 동기화로 덮어쓰지 않는다. */
+    @Column(name = "lead_source", length = 40)
+    private String leadSource;
+
     public AdCampaign(Long adAccountId, String nccCampaignId, String name, String campaignTp,
             String status, Long dailyBudget) {
         this.adAccountId = adAccountId;

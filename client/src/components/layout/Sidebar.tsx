@@ -30,6 +30,7 @@ const topNavItems = [
 ]
 
 const analyticsItems = [
+  { to: '/agent-team', icon: Bot, label: '마케팅 에이전트 팀', exact: false },
   { to: '/goals', icon: MessageSquare, label: '목표 상담', exact: false },
   { to: '/analytics', icon: BarChart3, label: '개요', exact: true },
   { to: '/analytics/market', icon: TrendingUp, label: '시장 · 키워드 수요', exact: false },

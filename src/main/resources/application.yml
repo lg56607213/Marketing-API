@@ -58,6 +58,19 @@ jwt:
   expiration: ${JWT_EXPIRATION:86400000}
 
 app:
+  # 마케팅 에이전트 팀(기획팀·마케팅팀·자금관리팀·총괄기획자). 맡길 광고 계정 번호를 쉼표로 적어야 돈다.
+  agent-team:
+    enabled: ${AGENT_TEAM_ENABLED:false}
+    account-ids: ${AGENT_TEAM_ACCOUNT_IDS:}
+    cron: ${AGENT_TEAM_CRON:0 20 0,6,9,12,15,18,21 * * *}
+    daily-mail-hour: ${AGENT_TEAM_DAILY_MAIL_HOUR:9}
+    # 캠페인·계정에 목표 전환당 비용이 없을 때 쓰는 기준
+    default-target-cpa: ${AGENT_TEAM_DEFAULT_TARGET_CPA:100000}
+    # 서버 운영자가 로그인 없이 돌릴 때 쓰는 토큰(/api/public/agent-team/run)
+    trigger-token: ${AGENT_TEAM_TRIGGER_TOKEN:}
+  # 사이트 신청 폼 문의 수신(/api/public/leads) 토큰. 사이트 Worker 의 LEAD_TOKEN 과 같아야 한다
+  leads:
+    token: ${LEAD_INGEST_TOKEN:}
   mail:
     # 보고 메일의 보내는 사람. 비우면 MAIL_USERNAME 을 쓴다
     from: ${MAIL_FROM:}

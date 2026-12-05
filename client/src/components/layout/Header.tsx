@@ -14,6 +14,7 @@ const pageTitles: Record<string, string> = {
   '/analytics/autopilot': '자동 운영',
   '/analytics/keyword-hourly': '키워드 시간대별 유입',
   '/analytics/keyword-cost': '키워드별 광고비',
+  '/agent-team': '마케팅 에이전트 팀',
   '/analytics/keyword-proposals': '키워드 분석 · 제안',
   '/subsidy': '정부지원사업',
   '/affiliate-blog': '네이버 브랜드커넥트',

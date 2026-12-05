@@ -1,0 +1,116 @@
+package com.marketingagent.domain.ads.agentteam;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.marketingagent.domain.ads.AdCampaign;
+import com.marketingagent.domain.ads.AdCampaignRepository;
+import com.marketingagent.domain.ads.AdSyncService;
+import com.marketingagent.domain.ads.agentteam.AgentTeamDtos.RunResult;
+import com.marketingagent.support.TestAccounts;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+/** 에이전트 팀 한 바퀴: 사이트 문의 수신 → 캠페인별 근거 수치 → 팀 보고 4개 → 기록 → 보고 메일 본문. */
+@SpringBootTest(properties = {
+        "spring.datasource.url=jdbc:h2:mem:agentteam;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
+        "naver.searchad.provider=stub",
+        "app.leads.token=test-lead-token",
+        "app.agent-team.trigger-token=test-trigger-token"
+})
+class AgentTeamServiceTest {
+
+    private static final long OWNER = 7301L;
+
+    @Autowired
+    private TestAccounts accounts;
+    @Autowired
+    private AdSyncService adSyncService;
+    @Autowired
+    private AdCampaignRepository campaignRepository;
+    @Autowired
+    private LeadController leadController;
+    @Autowired
+    private LeadRepository leadRepository;
+    @Autowired
+    private AgentTeamService service;
+    @Autowired
+    private AgentTeamController controller;
+    @Autowired
+    private AgentTeamMail mail;
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @Test
+    void oneCycleCollectsFactsReportsAndRecords() {
+        accounts.runAs(OWNER, acc -> {
+            adSyncService.sync(acc, 3);
+            AdCampaign campaign = campaignRepository.findByAdAccountIdOrderByNameAsc(acc).get(0);
+            jdbc.update("update ad_campaigns set lead_source = 'testsite' where ad_account_id = ? and ncc_campaign_id = ?",
+                    acc, campaign.getNccCampaignId());
+
+            // 토큰이 틀리면 받지 않고, 맞으면 그 캠페인 문의로 쌓는다
+            assertThat(leadController.receive("wrong", new LeadController.LeadRequest("testsite", "quote", null, null, null,
+                    null, null, null)).getStatusCode().value()).isEqualTo(403);
+            assertThat(leadController.receive("test-lead-token", new LeadController.LeadRequest("testsite", "quote", "화물차리스",
+                    null, "naver", "화물차리스", "M", "/quote")).getStatusCode().is2xxSuccessful()).isTrue();
+            assertThat(leadRepository.findAll()).anySatisfy(l -> {
+                assertThat(l.getAdAccountId()).isEqualTo(acc);
+                assertThat(l.getNccCampaignId()).isEqualTo(campaign.getNccCampaignId());
+                assertThat(l.fromAd()).isTrue();
+            });
+
+            RunResult r = service.run(acc, "MANUAL", false);
+
+            assertThat(r.id()).isNotNull();
+            assertThat(r.campaigns()).isNotEmpty();
+            assertThat(r.budget()).hasSameSizeAs(r.campaigns());
+            assertThat(r.reports()).extracting(AgentTeamDtos.TeamReport::team)
+                    .containsExactly("마케팅 기획팀", "마케팅팀", "자금관리팀", "총괄기획자");
+            assertThat(r.campaigns().stream().filter(f -> f.nccCampaignId().equals(campaign.getNccCampaignId())))
+                    .singleElement()
+                    .satisfies(f -> {
+                        assertThat(f.today().leads()).isEqualTo(1);
+                        assertThat(f.leadsTotal()).isEqualTo(1);
+                    });
+            // 메일은 요청하지 않았고 바뀐 것도 없으면 보내지 않는다
+            assertThat(service.runs(acc)).first().satisfies(item -> assertThat(item.id()).isEqualTo(r.id()));
+            RunResult again = service.detail(acc, r.id());
+            assertThat(again.campaigns()).hasSameSizeAs(r.campaigns());
+
+            AgentTeamMail.Mail m = mail.build("테스트 업체", again);
+            assertThat(m.subject()).contains("총괄");
+            assertThat(m.html()).contains("1. 소요 자금 대비 성과").contains("2. 키워드별").contains("3. 마케팅 현황 분석")
+                    .contains("4. 경쟁사 동향").contains("자금관리팀");
+        });
+    }
+
+    @Test
+    void publicTriggerNeedsTokenAndDelegatedAccount() {
+        Long acc = accounts.id(OWNER + 1);
+        assertThat(controller.trigger("nope", acc, false).getStatusCode().value()).isEqualTo(403);
+        // 맡긴 계정 목록(app.agent-team.account-ids)에 없으면 돌지 않는다
+        assertThat(controller.trigger("test-trigger-token", acc, false).getStatusCode().value()).isEqualTo(400);
+    }
+
+    @Test
+    void candidatesSkipPausedKeywordsAndRegisteredQueries() {
+        var kw = List.of(
+                new AgentTeamDtos.KeywordFact("k1", "g1", "화물차리스", "리스", "ELIGIBLE", 2000, 500, 10, 60_000, 3.0, 0, 0),
+                new AgentTeamDtos.KeywordFact("k2", "g1", "중고화물차", "리스", "PAUSED", 2000, 500, 30, 120_000, 3.0, 0, 0),
+                new AgentTeamDtos.KeywordFact("k3", "g1", "탑차리스", "리스", "ELIGIBLE", 2000, 50, 2, 8_000, 3.0, 0, 0));
+        var queries = List.of(new AgentTeamDtos.QueryFact("화물차 리스", 100, 3, 20_000),
+                new AgentTeamDtos.QueryFact("이메일보내는법", 50, 2, 9_000),
+                new AgentTeamDtos.QueryFact("싼검색", 5, 1, 500));
+        var f = new AgentTeamDtos.CampaignFacts("cmp-1", "Mytruck", null, "ELIGIBLE", 50_000, 100_000, "기본값",
+                AgentTeamDtos.Totals.EMPTY, AgentTeamDtos.Totals.EMPTY, AgentTeamDtos.Totals.EMPTY, AgentTeamDtos.Totals.EMPTY,
+                AgentTeamDtos.Totals.EMPTY, AgentTeamDtos.Totals.EMPTY, null, 0, List.of(), kw, queries, List.of(),
+                new AgentTeamDtos.HourShare(0, 0, 0, 0, 0), List.of());
+
+        assertThat(AgentTeamService.pauseCandidates(List.of(f))).containsOnlyKeys("k1");
+        assertThat(AgentTeamService.excludeCandidates(List.of(f)).get("cmp-1"))
+                .extracting(AgentTeamDtos.QueryFact::query).containsExactly("이메일보내는법");
+    }
+}

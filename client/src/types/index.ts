@@ -1139,3 +1139,32 @@ export interface AffiliatePostRequest {
 export interface AffiliateSettings { configured: boolean; clientId: string | null; verifiedAt: string | null }
 
 export interface AffiliateStatus { shopConfigured: boolean; usedToday: number; maxPerDay: number }
+
+// 마케팅 에이전트 팀
+export interface AgentTotals { imp: number; clk: number; cost: number; leads: number; conversions: number }
+export interface AgentKeywordFact {
+  nccKeywordId: string; nccAdgroupId: string; keyword: string; adgroup: string; status: string
+  bid: number; imp: number; clk: number; cost: number; avgRank: number; leads: number; conversions: number
+}
+export interface AgentCompetitorFact {
+  keyword: string; monthlySearches: number; competition: string; rank1Bid: number; rank3Bid: number; rank5Bid: number; previousRank1Bid: number
+}
+export interface AgentCampaignFacts {
+  nccCampaignId: string; name: string; status: string; dailyBudget: number; targetCpa: number; targetCpaSource: string
+  today: AgentTotals; yesterday: AgentTotals; last7: AgentTotals; last14: AgentTotals; last30: AgentTotals; month: AgentTotals
+  leadsTrackingSince: string | null; leadsTotal: number
+  keywords: AgentKeywordFact[]; competitors: AgentCompetitorFact[]
+  hours: { night: number; morning: number; afternoon: number; evening: number; mobile: number }
+  dataNotes: string[]
+}
+export interface AgentBudgetAdvice {
+  nccCampaignId: string; campaign: string; verdict: string; currentDailyBudget: number; recommendedDailyBudget: number; targetCpa: number; reason: string
+}
+export interface AgentTeamReport { team: string; summary: string; points: string[] }
+export interface AgentAction { type: string; campaign: string; target: string; before: string; after: string; reason: string; status: string }
+export interface AgentRunResult {
+  id: number; ranAt: string; trigger: string; summary: string
+  campaigns: AgentCampaignFacts[]; budget: AgentBudgetAdvice[]; reports: AgentTeamReport[]; actions: AgentAction[]
+  todo: string[]; aiUsed: boolean; mailed: boolean; mailNote: string | null
+}
+export interface AgentRunListItem { id: number; ranAt: string; trigger: string; summary: string; actionsApplied: number; mailed: boolean }

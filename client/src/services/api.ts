@@ -1,5 +1,7 @@
 import axios from 'axios'
 import type {
+  AgentRunListItem,
+  AgentRunResult,
   AffiliatePost,
   AffiliatePostRequest,
   AffiliateSettings,
@@ -334,6 +336,18 @@ export const keywordDailyApi = {
       .get<ApiResponse<KeywordDailyDetail>>('/ads/stat-reports/keyword-daily', {
         params: { ...account(), keywordId, since, until },
       })
+      .then(unwrap),
+}
+
+// 마케팅 에이전트 팀(기획팀·마케팅팀·자금관리팀·총괄기획자)
+export const agentTeamApi = {
+  runs: () =>
+    http.get<ApiResponse<AgentRunListItem[]>>('/agent-team/runs', { params: account() }).then(unwrap),
+  detail: (runId: number) =>
+    http.get<ApiResponse<AgentRunResult>>(`/agent-team/runs/${runId}`, { params: account() }).then(unwrap),
+  runNow: (mail: boolean) =>
+    http
+      .post<ApiResponse<AgentRunResult>>('/agent-team/run', null, { params: { ...account(), mail }, timeout: 300_000 })
       .then(unwrap),
 }
 
