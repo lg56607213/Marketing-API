@@ -207,11 +207,15 @@ public class AgentTeamService {
         return result;
     }
 
-    /** 최근 14일 광고비 3천 원 이상 쓴 검색어 중 등록 키워드가 아닌 것. */
+    /**
+     * 최근 14일 광고비 3천 원 이상 쓴 검색어 중 켜진 등록 키워드가 아닌 것.
+     * 꺼 둔 키워드와 같은 검색어도 다른 키워드에 확장으로 걸려 돈이 나가므로 후보에 넣는다.
+     */
     static Map<String, List<QueryFact>> excludeCandidates(List<CampaignFacts> facts) {
         Map<String, List<QueryFact>> result = new LinkedHashMap<>();
         for (CampaignFacts f : facts) {
-            Set<String> registered = f.keywords().stream().map(k -> CampaignFactsService.norm(k.keyword()))
+            Set<String> registered = f.keywords().stream().filter(KeywordFact::active)
+                    .map(k -> CampaignFactsService.norm(k.keyword()))
                     .collect(Collectors.toSet());
             List<QueryFact> list = f.queries().stream()
                     .filter(q -> q.cost() >= EXCLUDE_MIN_COST && !registered.contains(CampaignFactsService.norm(q.query())))

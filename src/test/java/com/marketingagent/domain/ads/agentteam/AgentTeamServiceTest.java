@@ -102,6 +102,7 @@ class AgentTeamServiceTest {
                 new AgentTeamDtos.KeywordFact("k2", "g1", "중고화물차", "리스", "PAUSED", 2000, 500, 30, 120_000, 3.0, 0, 0),
                 new AgentTeamDtos.KeywordFact("k3", "g1", "탑차리스", "리스", "ELIGIBLE", 2000, 50, 2, 8_000, 3.0, 0, 0));
         var queries = List.of(new AgentTeamDtos.QueryFact("화물차 리스", 100, 3, 20_000),
+                new AgentTeamDtos.QueryFact("중고화물차", 80, 5, 30_000),
                 new AgentTeamDtos.QueryFact("이메일보내는법", 50, 2, 9_000),
                 new AgentTeamDtos.QueryFact("싼검색", 5, 1, 500));
         var f = new AgentTeamDtos.CampaignFacts("cmp-1", "Mytruck", null, "ELIGIBLE", 50_000, 100_000, "기본값",
@@ -111,6 +112,6 @@ class AgentTeamServiceTest {
 
         assertThat(AgentTeamService.pauseCandidates(List.of(f))).containsOnlyKeys("k1");
         assertThat(AgentTeamService.excludeCandidates(List.of(f)).get("cmp-1"))
-                .extracting(AgentTeamDtos.QueryFact::query).containsExactly("이메일보내는법");
+                .extracting(AgentTeamDtos.QueryFact::query).containsExactly("중고화물차", "이메일보내는법");
     }
 }

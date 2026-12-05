@@ -46,7 +46,7 @@ import org.springframework.stereotype.Service;
 public class CampaignFactsService {
 
     static final int COMPETITOR_KEYWORDS = 5;
-    static final int TOP_QUERIES = 15;
+    static final int TOP_QUERIES = 30;
 
     private final AdCampaignRepository campaignRepository;
     private final AdGroupRepository adgroupRepository;
