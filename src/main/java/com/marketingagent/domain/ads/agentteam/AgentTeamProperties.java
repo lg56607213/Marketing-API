@@ -13,11 +13,17 @@ public class AgentTeamProperties {
     private final String triggerToken;
     private final String leadToken;
     private final int dailyMailHour;
+    private final String directorModel;
+    private final String teamModel;
 
     public AgentTeamProperties(@Value("${app.agent-team.account-ids:}") String accountIds,
             @Value("${app.agent-team.trigger-token:}") String triggerToken,
             @Value("${app.leads.token:}") String leadToken,
-            @Value("${app.agent-team.daily-mail-hour:9}") int dailyMailHour) {
+            @Value("${app.agent-team.daily-mail-hour:9}") int dailyMailHour,
+            @Value("${app.agent-team.director-model:}") String directorModel,
+            @Value("${app.agent-team.team-model:}") String teamModel) {
+        this.directorModel = directorModel == null || directorModel.isBlank() ? null : directorModel.trim();
+        this.teamModel = teamModel == null || teamModel.isBlank() ? null : teamModel.trim();
         this.accountIds = Arrays.stream(accountIds.split(",")).map(String::trim).filter(s -> s.matches("\\d+"))
                 .map(Long::valueOf).toList();
         this.triggerToken = triggerToken == null ? "" : triggerToken.trim();
@@ -39,5 +45,15 @@ public class AgentTeamProperties {
 
     public int dailyMailHour() {
         return dailyMailHour;
+    }
+
+    /** 총괄기획자가 쓰는 모델. 비우면 기본 모델(ANTHROPIC_MODEL). */
+    public String directorModel() {
+        return directorModel;
+    }
+
+    /** 기획팀·마케팅팀·자금관리팀이 쓰는 모델. 비우면 기본 모델. */
+    public String teamModel() {
+        return teamModel;
     }
 }

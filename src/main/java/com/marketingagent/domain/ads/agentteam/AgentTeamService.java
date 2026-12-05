@@ -88,13 +88,15 @@ public class AgentTeamService {
     private final BidPolicyProperties policy;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate tx;
+    private final AgentTeamProperties properties;
 
     public AgentTeamService(AdAccountService accountService, CampaignFactsService factsService,
             AgentTeamRunRepository runRepository, AdCampaignRepository campaignRepository,
             AdGroupRepository adgroupRepository, AdKeywordRepository keywordRepository,
             ReportSettingsRepository reportSettingsRepository, ReportMailer mailer, AgentTeamMail mail,
             AiProvider aiProvider, BidPolicyProperties policy, ObjectMapper objectMapper,
-            PlatformTransactionManager transactionManager) {
+            PlatformTransactionManager transactionManager, AgentTeamProperties properties) {
+        this.properties = properties;
         this.accountService = accountService;
         this.factsService = factsService;
         this.runRepository = runRepository;
@@ -271,7 +273,7 @@ public class AgentTeamService {
                     user.append("## ").append(r.team()).append('\n').append(r.summary()).append('\n');
                     r.points().forEach(p -> user.append("- ").append(p).append('\n'));
                 }
-                JsonNode node = json(aiProvider.generate(new AiRequest(AgentTeamPrompts.DIRECTOR, user.toString(), null)).content());
+                JsonNode node = json(askDirector(user.toString()));
                 Map<String, Boolean> budget = new HashMap<>();
                 Map<String, String> budgetReason = new HashMap<>();
                 node.path("budget").forEach(b -> {
@@ -312,6 +314,23 @@ public class AgentTeamService {
                 .collect(Collectors.joining(" "));
         return new Director("AI 판단을 쓸 수 없어 예산 규칙만 적용했습니다. " + summary, budget, Map.of(), Map.of(), Map.of(),
                 List.of(), false, Map.of(), Map.of(), Map.of(), List.of());
+    }
+
+    /**
+     * 총괄기획자 판단. 지정한 모델(예: Fable)이 실패하거나 거절하면 기본 모델(Opus)로 한 번 더 판단한다.
+     */
+    private String askDirector(String user) {
+        String model = properties.directorModel();
+        if (model != null) {
+            try {
+                String raw = aiProvider.generate(new AiRequest(AgentTeamPrompts.DIRECTOR, user, model)).content();
+                json(raw);
+                return raw;
+            } catch (RuntimeException e) {
+                log.warn("총괄기획자 {} 판단 실패, 기본 모델로 다시 판단합니다: {}", model, e.getMessage());
+            }
+        }
+        return aiProvider.generate(new AiRequest(AgentTeamPrompts.DIRECTOR, user, null)).content();
     }
 
     // --- 실행 ---
