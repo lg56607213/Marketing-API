@@ -506,7 +506,7 @@ public class AgentTeamService {
             if (!dry) {
                 try {
                     var created = scope.client().createKeywords(group.nccAdgroupId(),
-                            List.of(new com.marketingagent.integration.naver.SearchAdClient.NewKeyword(kw, null)));
+                            List.of(new com.marketingagent.integration.naver.SearchAdClient.NewKeyword(kw, startBid(f.maxCpc()))));
                     tx.executeWithoutResult(s -> created.forEach(k -> keywordRepository.save(new com.marketingagent.domain.ads.AdKeyword(
                             scope.id(), k.nccKeywordId(), k.nccAdgroupId(), k.keyword(), k.status(), k.bidAmt(), k.useGroupBidAmt()))));
                     status = created.isEmpty() ? FAILED : APPLIED;
@@ -515,9 +515,15 @@ public class AgentTeamService {
                     status = FAILED;
                 }
             }
-            actions.add(new ActionRecord(TYPE_ADD, f.name(), kw, "-", group.name() + " (그룹 입찰 " + won(group.bid()) + ")",
+            actions.add(new ActionRecord(TYPE_ADD, f.name(), kw, "-", group.name() + " (시작 입찰 " + won(startBid(f.maxCpc())) + ")",
                     plan.reason(), status));
         }
+    }
+
+    /** 새 키워드 시작 입찰가: 입찰 상한의 절반(70원~상한). 이후 실시간 입찰이 목표 순위에 맞춘다. */
+    static long startBid(long maxCpc) {
+        long cap = maxCpc > 0 ? maxCpc : 1_000;
+        return Math.max(70, cap / 2 / 10 * 10);
     }
 
     /** 업체 설명에 '중고'를 다루지 않는다고 적혀 있으면 중고 키워드는 넣지 않는다. */

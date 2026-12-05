@@ -353,6 +353,11 @@ public class NaverSearchAdClient implements SearchAdClient {
         JsonNode response = post("/ncc/keywords?nccAdgroupId=" + encode(nccAdgroupId), body);
         List<NccKeyword> created = new ArrayList<>();
         for (JsonNode node : response) {
+            // 네이버는 일부가 실패해도 200 을 주고 항목에 resultStatus 를 넣는다. 그런 항목은 만들어지지 않았다.
+            if (node.path("nccKeywordId").asText("").isBlank()) {
+                log.warn("키워드 등록 거절: {} -> {}", node.path("keyword").asText(), node.path("resultStatus").path("message").asText());
+                continue;
+            }
             created.add(new NccKeyword(
                     node.path("nccKeywordId").asText(), node.path("nccAdgroupId").asText(),
                     node.path("keyword").asText(), node.path("status").asText(),
