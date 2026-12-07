@@ -123,6 +123,11 @@ class AgentTeamServiceTest {
         assertThat(AgentTeamService.clampMaxCpc(10_000, 30_000, 100_000)).isEqualTo(20_000);
         assertThat(AgentTeamService.clampMaxCpc(6_000, 100, 100_000)).isEqualTo(3_000);
         assertThat(AgentTeamService.clampMaxCpc(0, 9_000, 100_000)).isEqualTo(5_000);
+        // 새 키워드 입찰가: 4위 추정가 +10%, 10원 올림, 70원~상한
+        assertThat(AgentTeamService.positionBid(1_750, 3_000)).isEqualTo(1_930);
+        assertThat(AgentTeamService.positionBid(70, 3_000)).isEqualTo(80);
+        assertThat(AgentTeamService.positionBid(2_910, 3_000)).isEqualTo(3_000);
+        assertThat(AgentTeamService.positionBid(10, 3_000)).isEqualTo(70);
         // 새벽 차단 시간: 0~7시
         assertThat(AgentTeamNightGuard.isNight(0, 0, 7)).isTrue();
         assertThat(AgentTeamNightGuard.isNight(6, 0, 7)).isTrue();

@@ -69,6 +69,9 @@ public class AgentTeamService {
     static final String APPLIED = "반영됨";
     static final String DRY = "기록만";
     static final String FAILED = "실패";
+    static final String SKIPPED = "건너뜀";
+    /** 키워드는 모바일 이 순위 안에 드는 입찰가가 상한 이하일 때만 운영한다(최저 단가로 최고 효율). */
+    static final int TARGET_RANK = 4;
     static final int MAX_PAUSES = 5;
     static final int MAX_EXCLUDES = 10;
     static final int PAUSE_MIN_CLICKS = 5;
@@ -443,7 +446,8 @@ public class AgentTeamService {
             if (f == null || e.getValue() == null || e.getValue() <= 0) {
                 continue;
             }
-            long next = clampMaxCpc(f.maxCpc(), e.getValue(), f.targetCpa());
+            long clamped = clampMaxCpc(f.maxCpc(), e.getValue(), f.targetCpa());
+            long next = properties.maxCpcCap() > 0 ? Math.min(clamped, properties.maxCpcCap()) : clamped;
             if (next == f.maxCpc()) {
                 continue;
             }
@@ -500,13 +504,23 @@ public class AgentTeamService {
             if (group == null) {
                 continue;
             }
+            long cap = f.maxCpc() > 0 ? f.maxCpc() : 1_000;
+            Long estimate = rankEstimate(scope, kw);
+            if (estimate != null && estimate > cap) {
+                registered.add(CampaignFactsService.norm(kw));
+                actions.add(new ActionRecord(TYPE_ADD, f.name(), kw, "-", "추가 안 함",
+                        String.format("모바일 %d위 예상 입찰가 %,d원이 클릭 1회 상한 %,d원보다 비쌉니다. 싼 키워드만 운영합니다.",
+                                TARGET_RANK, estimate, cap), SKIPPED));
+                continue;
+            }
+            long bid = estimate != null ? positionBid(estimate, cap) : startBid(f.maxCpc());
             done++;
             registered.add(CampaignFactsService.norm(kw));
             String status = DRY;
             if (!dry) {
                 try {
                     var created = scope.client().createKeywords(group.nccAdgroupId(),
-                            List.of(new com.marketingagent.integration.naver.SearchAdClient.NewKeyword(kw, startBid(f.maxCpc()))));
+                            List.of(new com.marketingagent.integration.naver.SearchAdClient.NewKeyword(kw, bid)));
                     tx.executeWithoutResult(s -> created.forEach(k -> keywordRepository.save(new com.marketingagent.domain.ads.AdKeyword(
                             scope.id(), k.nccKeywordId(), k.nccAdgroupId(), k.keyword(), k.status(), k.bidAmt(), k.useGroupBidAmt()))));
                     status = created.isEmpty() ? FAILED : APPLIED;
@@ -515,9 +529,26 @@ public class AgentTeamService {
                     status = FAILED;
                 }
             }
-            actions.add(new ActionRecord(TYPE_ADD, f.name(), kw, "-", group.name() + " (시작 입찰 " + won(startBid(f.maxCpc())) + ")",
+            actions.add(new ActionRecord(TYPE_ADD, f.name(), kw, "-", group.name() + " (시작 입찰 " + won(bid) + ")",
                     plan.reason(), status));
         }
+    }
+
+    /** 모바일 목표 순위 추정 입찰가. 받지 못하면 null. */
+    private Long rankEstimate(AccountScope scope, String keyword) {
+        try {
+            Long value = scope.client().estimateBidForPosition(List.of(keyword), TARGET_RANK, "MOBILE").get(keyword);
+            return value != null && value > 0 ? value : null;
+        } catch (RuntimeException e) {
+            log.warn("순위 추정 입찰가 조회 실패: {} {}", keyword, e.getMessage());
+            return null;
+        }
+    }
+
+    /** 목표 순위 추정가보다 10% 높게(순위 유지 여유), 70원~상한, 10원 단위 올림. */
+    static long positionBid(long estimate, long cap) {
+        long up = (long) Math.ceil(estimate * 1.1 / 10.0) * 10;
+        return Math.max(70, Math.min(cap, up));
     }
 
     /** 새 키워드 시작 입찰가: 입찰 상한의 절반(70원~상한). 이후 실시간 입찰이 목표 순위에 맞춘다. */

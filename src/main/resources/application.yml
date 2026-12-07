@@ -67,6 +67,8 @@ app:
     # 총괄기획자·팀 보고에 쓰는 모델. 비우면 ANTHROPIC_MODEL. 총괄은 실패 시 기본 모델로 다시 판단한다
     director-model: ${AGENT_TEAM_DIRECTOR_MODEL:}
     team-model: ${AGENT_TEAM_TEAM_MODEL:}
+    # 총괄기획자가 올릴 수 있는 클릭 1회 최대 금액의 절대 상한(원). 0 이면 없음
+    max-cpc-cap: ${AGENT_TEAM_MAX_CPC_CAP:0}
     # 캠페인·계정에 목표 전환당 비용이 없을 때 쓰는 기준
     default-target-cpa: ${AGENT_TEAM_DEFAULT_TARGET_CPA:100000}
     # 서버 운영자가 로그인 없이 돌릴 때 쓰는 토큰(/api/public/agent-team/run)
