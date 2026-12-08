@@ -15,6 +15,7 @@ import com.marketingagent.domain.ads.account.AdAccountService;
 import com.marketingagent.domain.ads.agentteam.AgentTeamDtos.ActionRecord;
 import com.marketingagent.domain.ads.agentteam.AgentTeamDtos.BudgetAdvice;
 import com.marketingagent.domain.ads.agentteam.AgentTeamDtos.CampaignFacts;
+import com.marketingagent.domain.ads.agentteam.AgentTeamDtos.DayFact;
 import com.marketingagent.domain.ads.agentteam.AgentTeamDtos.CompetitorFact;
 import com.marketingagent.domain.ads.agentteam.AgentTeamDtos.KeywordFact;
 import com.marketingagent.domain.ads.agentteam.AgentTeamDtos.QueryFact;
@@ -153,7 +154,9 @@ public class AgentTeamService {
         applyAdds(scope, director, facts, dry, actions);
         ensureSearchOnly(scope, facts, dry, actions);
 
-        List<String> todo = new ArrayList<>(director.todo());
+        List<String> alerts = watchdog(facts, now);
+        List<String> todo = new ArrayList<>(alerts);
+        todo.addAll(director.todo());
         facts.forEach(f -> f.dataNotes().forEach(n -> todo.add("[" + f.name() + "] " + n)));
         reports.add(new TeamReport("총괄기획자", director.summary(), List.of()));
 
@@ -162,7 +165,7 @@ public class AgentTeamService {
         RunResult result = new RunResult(null, now, trigger, summary, facts, advice, reports, actions, todo,
                 director.aiUsed(), false, null);
 
-        boolean mailIt = forceMail || applied > 0;
+        boolean mailIt = forceMail || applied > 0 || !alerts.isEmpty();
         String mailNote = null;
         boolean mailed = false;
         if (mailIt) {
@@ -206,6 +209,49 @@ public class AgentTeamService {
                 .filter(r -> r.getAdAccountId().equals(scope.id()))
                 .orElseThrow(() -> new com.marketingagent.common.exception.BadRequestException("기록을 찾을 수 없습니다."));
         return withId(fromJson(run.getContentJson()), run.getId());
+    }
+
+    // --- 사고 감시 ---
+
+    static final int DEAD_DAYS = 3;
+    static final long NO_LEAD_COST = 50_000;
+    static final double DEAD_KEYWORD_SHARE = 0.7;
+
+    /**
+     * 사람이 보기 전에 먼저 잡아야 하는 사고. 결과가 있으면 실행할 때마다 메일을 보낸다.
+     * ① 켜진 캠페인이 며칠째 노출 0 ② 돈은 나가는데 문의 0 ③ 켜진 키워드 대부분이 검색이 없어 노출 0.
+     */
+    static List<String> watchdog(List<CampaignFacts> facts, LocalDateTime now) {
+        List<String> alerts = new ArrayList<>();
+        for (CampaignFacts f : facts) {
+            if (f.status() != null && !f.status().contains("ELIGIBLE")) {
+                continue;
+            }
+            List<DayFact> days = f.days() == null ? List.of() : f.days().stream()
+                    .filter(d -> d.date().isBefore(now.toLocalDate()))
+                    .sorted(java.util.Comparator.comparing(DayFact::date).reversed())
+                    .limit(DEAD_DAYS).toList();
+            boolean deadDays = days.size() == DEAD_DAYS && days.stream().allMatch(d -> d.imp() == 0);
+            boolean deadToday = now.getHour() >= 12 && f.today() != null && f.today().imp() == 0;
+            if (deadDays || deadToday) {
+                alerts.add("[긴급][" + f.name() + "] 캠페인이 켜져 있는데 노출이 0입니다"
+                        + (deadDays ? "(최근 " + DEAD_DAYS + "일 연속)" : "(오늘 정오까지)")
+                        + ". 키워드 검색량·입찰가·광고 검수·비즈채널을 바로 점검합니다.");
+            }
+            Totals t = f.last14();
+            if (t != null && t.cost() >= NO_LEAD_COST && t.leads() == 0 && t.conversions() == 0) {
+                alerts.add("[긴급][" + f.name() + "] 최근 14일 광고비 " + String.format("%,d", t.cost())
+                        + "원, 클릭 " + t.clk() + "회인데 문의 0건입니다. 검색어 의도·랜딩 첫 화면(가격·전화·카톡)·문의 폼을 점검해야 합니다.");
+            }
+            List<KeywordFact> active = f.keywords() == null ? List.of()
+                    : f.keywords().stream().filter(KeywordFact::active).toList();
+            long dead = active.stream().filter(k -> k.imp() == 0).count();
+            if (active.size() >= 10 && dead >= active.size() * DEAD_KEYWORD_SHARE) {
+                alerts.add("[경고][" + f.name() + "] 켜진 키워드 " + active.size() + "개 중 " + dead
+                        + "개가 14일 동안 노출 0입니다. 검색량이 없는 키워드라 돈을 써도 손님이 오지 않습니다. 검색량 있는 키워드로 옮겨야 합니다.");
+            }
+        }
+        return alerts;
     }
 
     // --- 후보 ---
