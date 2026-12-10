@@ -52,6 +52,7 @@ public class UserService {
         Company company = companyRepository.save(new Company(companyName));
         User user = new User(request.email(), passwordEncoder.encode(request.password()),
                 UserRole.ADMIN, company.getId());
+        user.changeRecoveryEmail(request.recoveryEmail());
         if (signupApprovalRequired) {
             user.markPending();
         }

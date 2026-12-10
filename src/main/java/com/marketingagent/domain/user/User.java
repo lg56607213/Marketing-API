@@ -47,6 +47,10 @@ public class User extends BaseEntity implements AuthenticatedUser, UserDetails {
     @ColumnDefault("false")
     private boolean superAdmin = false;
 
+    /** 아이디·비밀번호 찾기 안내를 받을 본인 이메일. 로그인 아이디(email 칸)와는 별개다. */
+    @Column(name = "recovery_email")
+    private String recoveryEmail;
+
     public User(String email, String password, UserRole role, Long companyId) {
         this.email = email;
         this.password = password;
@@ -78,6 +82,10 @@ public class User extends BaseEntity implements AuthenticatedUser, UserDetails {
 
     public void assignCompany(Long companyId) {
         this.companyId = companyId;
+    }
+
+    public void changeRecoveryEmail(String recoveryEmail) {
+        this.recoveryEmail = recoveryEmail == null || recoveryEmail.isBlank() ? null : recoveryEmail.trim().toLowerCase();
     }
 
     /** @param encodedPassword 이미 암호화한 비밀번호 */

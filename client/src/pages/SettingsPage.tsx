@@ -5,6 +5,7 @@ import { Separator } from '@/components/ui/separator'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Link } from 'react-router-dom'
 import { Shield, Zap, Database, KeyRound } from 'lucide-react'
+import { RecoveryEmailCard } from '@/components/auth/RecoveryEmailCard'
 
 export function SettingsPage() {
   const { displayId, email, role } = useAuthStore()
@@ -33,10 +34,12 @@ export function SettingsPage() {
           </div>
           <Separator className="my-4" />
           <p className="text-xs text-muted-foreground">
-            비밀번호나 계정 정보 변경은 관리자에게 문의하세요.
+            비밀번호를 잊으면 로그인 화면의 「비밀번호 찾기」로 바꿀 수 있습니다. 아래 복구 이메일을 먼저 등록해 두세요.
           </p>
         </CardContent>
       </Card>
+
+      <RecoveryEmailCard />
 
       {/* 네이버 검색광고 계정은 업체마다 여러 개를 등록할 수 있어 별도 화면에서 관리한다 */}
       <Card>

@@ -106,8 +106,25 @@ export const authApi = {
   login: (email: string, password: string) =>
     http.post<ApiResponse<AuthResponse>>('/auth/login', { email, password }).then(unwrap),
   /** 회원가입하면 새 업체가 만들어지고 가입자가 그 업체의 관리자가 된다 */
-  register: (email: string, password: string, companyName?: string) =>
-    http.post<ApiResponse<AuthResponse>>('/auth/register', { email, password, companyName }).then(unwrap),
+  register: (email: string, password: string, companyName?: string, recoveryEmail?: string) =>
+    http.post<ApiResponse<AuthResponse>>('/auth/register', { email, password, companyName, recoveryEmail: recoveryEmail || undefined }).then(unwrap),
+  /** 아이디 찾기: 복구 이메일로 아이디를 보낸다 */
+  findId: (recoveryEmail: string) =>
+    http.post<ApiResponse<{ message: string }>>('/auth/find-id', { recoveryEmail }).then(unwrap),
+  /** 비밀번호 찾기 1단계: 인증번호 받기 */
+  requestReset: (email: string, recoveryEmail: string) =>
+    http.post<ApiResponse<{ message: string }>>('/auth/password-reset/request', { email, recoveryEmail }).then(unwrap),
+  /** 비밀번호 찾기 2단계: 인증번호 확인 후 새 비밀번호 */
+  confirmReset: (email: string, code: string, newPassword: string) =>
+    http.post<ApiResponse<{ message: string }>>('/auth/password-reset/confirm', { email, code, newPassword }).then(unwrap),
+}
+
+// 내 계정
+export const meApi = {
+  recoveryEmail: () =>
+    http.get<ApiResponse<{ recoveryEmail: string | null }>>('/me/recovery-email').then(unwrap),
+  updateRecoveryEmail: (currentPassword: string, recoveryEmail: string) =>
+    http.put<ApiResponse<{ recoveryEmail: string | null }>>('/me/recovery-email', { currentPassword, recoveryEmail: recoveryEmail || null }).then(unwrap),
 }
 
 // Brand

@@ -7,6 +7,7 @@ import { Label } from '@/components/ui/label'
 import { authApi, apiMessage } from '@/services/api'
 import { useAuthStore } from '@/store/authStore'
 import { toApiEmail } from '@/types'
+import { FindIdForm, ResetPasswordForm } from '@/components/auth/AccountRecovery'
 
 const LOGIN_ERROR = '아이디 또는 비밀번호가 올바르지 않습니다.'
 
@@ -18,7 +19,8 @@ const signupError = (err: unknown) => {
 }
 
 export function LoginPage() {
-  const [mode, setMode] = useState<'login' | 'signup'>('login')
+  const [mode, setMode] = useState<'login' | 'signup' | 'findId' | 'reset'>('login')
+  const [recoveryEmail, setRecoveryEmail] = useState('')
   const [companyName, setCompanyName] = useState('')
   const [loginId, setLoginId] = useState('')
   const [password, setPassword] = useState('')
@@ -40,13 +42,17 @@ export function LoginPage() {
         return
       }
       if (password.length < 8) { setError('비밀번호는 8자 이상이어야 합니다.'); return }
+      if (recoveryEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recoveryEmail.trim())) {
+        setError('이메일 주소를 정확히 입력해 주세요.')
+        return
+      }
     }
     setError('')
     setNotice('')
     setLoading(true)
     try {
       const auth = isSignup
-        ? await authApi.register(toApiEmail(loginId), password, companyName.trim())
+        ? await authApi.register(toApiEmail(loginId), password, companyName.trim(), recoveryEmail.trim())
         : await authApi.login(toApiEmail(loginId), password)
       if (auth.status === 'PENDING' || !auth.token) {
         // 운영 서버는 관리자 승인 후에 쓸 수 있다. 로그인 화면으로 돌려보내고 안내한다.
@@ -113,14 +119,27 @@ export function LoginPage() {
               </div>
               <span className="font-bold">AI 마케팅 에이전트</span>
             </div>
-            <h1 className="text-2xl font-bold">{isSignup ? '업체 회원가입' : '로그인'}</h1>
+            <h1 className="text-2xl font-bold">{mode === 'findId' ? '아이디 찾기' : mode === 'reset' ? '비밀번호 찾기' : isSignup ? '업체 회원가입' : '로그인'}</h1>
             <p className="text-sm text-muted-foreground">
-              {isSignup
-                ? '가입하면 업체 전용 공간이 만들어지고, 가입한 계정이 그 업체의 관리자가 됩니다.'
-                : '가입한 계정 또는 업체 관리자에게 발급받은 계정으로 로그인하세요.'}
+              {mode === 'findId'
+                ? '가입할 때 등록한 복구 이메일로 아이디를 보내 드립니다.'
+                : mode === 'reset'
+                  ? '아이디와 복구 이메일이 맞으면 인증번호를 보내 드립니다.'
+                  : isSignup
+                    ? '가입하면 업체 전용 공간이 만들어지고, 가입한 계정이 그 업체의 관리자가 됩니다.'
+                    : '가입한 계정 또는 업체 관리자에게 발급받은 계정으로 로그인하세요.'}
             </p>
           </div>
 
+          {mode === 'findId' && <FindIdForm onBack={() => setMode('login')} />}
+          {mode === 'reset' && (
+            <ResetPasswordForm
+              onBack={() => setMode('login')}
+              onDone={(msg, id) => { setMode('login'); setLoginId(id); setPassword(''); setError(''); setNotice(msg) }}
+            />
+          )}
+
+          {(mode === 'login' || mode === 'signup') && (<>
           <form onSubmit={handleSubmit} className="space-y-4">
             {isSignup && (
               <div className="space-y-1.5">
@@ -169,6 +188,30 @@ export function LoginPage() {
               </div>
             </div>
 
+            {isSignup && (
+              <div className="space-y-1.5">
+                <Label htmlFor="recoveryEmail">복구 이메일 <span className="text-muted-foreground font-normal">(선택)</span></Label>
+                <Input
+                  id="recoveryEmail"
+                  type="email"
+                  placeholder="아이디·비밀번호를 잊었을 때 안내받을 이메일"
+                  value={recoveryEmail}
+                  onChange={(e) => setRecoveryEmail(e.target.value)}
+                  autoComplete="email"
+                />
+              </div>
+            )}
+
+            {!isSignup && (
+              <div className="flex justify-end gap-3 text-xs">
+                <button type="button" className="text-muted-foreground hover:text-foreground hover:underline"
+                  onClick={() => { setMode('findId'); setError(''); setNotice('') }}>아이디 찾기</button>
+                <span className="text-muted-foreground">|</span>
+                <button type="button" className="text-muted-foreground hover:text-foreground hover:underline"
+                  onClick={() => { setMode('reset'); setError(''); setNotice('') }}>비밀번호 찾기</button>
+              </div>
+            )}
+
             {notice && (
               <p className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{notice}</p>
             )}
@@ -192,6 +235,7 @@ export function LoginPage() {
               {isSignup ? '로그인' : '업체 회원가입'}
             </button>
           </p>
+          </>)}
         </div>
       </div>
     </div>
