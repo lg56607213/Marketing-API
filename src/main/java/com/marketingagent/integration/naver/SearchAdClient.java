@@ -66,6 +66,17 @@ public interface SearchAdClient {
     default void setCampaignPaused(String nccCampaignId, boolean paused) {
     }
 
+    /** 광고그룹의 소재(ID 와 제목). 계획에 없는 소재를 정리할 때 쓴다. */
+    default List<AdRef> listAds(String nccAdgroupId) {
+        return List.of();
+    }
+
+    /** 소재 하나를 지운다. */
+    default void deleteAd(String nccAdId) {
+    }
+
+    record AdRef(String id, String headline) {}
+
     /** 광고그룹을 끄거나 켠다(userLock). 새 광고 계획이 같은 캠페인의 다른 그룹을 꺼 둘 때 쓴다. */
     default void setAdgroupPaused(String nccAdgroupId, boolean paused) {
     }

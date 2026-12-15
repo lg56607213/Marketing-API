@@ -58,6 +58,7 @@ public class AdLaunchService {
     static final String TYPE_DELETE = "키워드 삭제";
     static final String TYPE_PAUSE = "키워드 중지";
     static final String TYPE_RESUME = "키워드 재개";
+    static final String TYPE_AD_DELETE = "소재 삭제";
     static final String TYPE_GROUP_PAUSE = "광고그룹 중지";
     static final String TYPE_CAMPAIGN_RESUME = "캠페인 재개";
     private static final int TARGET_RANK = 3;
@@ -150,6 +151,25 @@ public class AdLaunchService {
         }
 
         // 2) 소재: 같은 제목이 없는 것만 넣는다(실패한 소재는 다음 실행에서 다시 시도된다)
+        if (!dry && Boolean.TRUE.equals(plan.pruneAds()) && plan.ads() != null && !plan.ads().isEmpty()) {
+            // 계획에 없는 제목의 소재를 지워 자리를 만든다(그룹당 소재 수 제한)
+            Set<String> wanted = new HashSet<>();
+            plan.ads().forEach(a -> wanted.add(a.headline()));
+            for (SearchAdClient.AdRef ad : client.listAds(adgroupId)) {
+                if (wanted.contains(ad.headline())) {
+                    continue;
+                }
+                String status = idle;
+                try {
+                    client.deleteAd(ad.id());
+                } catch (RuntimeException e) {
+                    log.error("소재 삭제 실패: {}", ad.headline(), e);
+                    status = AutopilotService.STATUS_FAILED;
+                }
+                actions.add(new Action(TYPE_AD_DELETE, ad.headline(), "노출 중", "삭제",
+                        "계획에 없는 소재라 지웁니다. 운영 계획 파일로 바꿈", status));
+            }
+        }
         if (!dry) {
             Set<String> headlines = new HashSet<>(client.listAdHeadlines(adgroupId));
             for (LaunchPlan.TextAd ad : plan.ads() != null ? plan.ads() : List.<LaunchPlan.TextAd>of()) {

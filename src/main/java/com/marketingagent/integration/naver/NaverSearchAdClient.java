@@ -526,6 +526,19 @@ public class NaverSearchAdClient implements SearchAdClient {
     }
 
     @Override
+    public List<AdRef> listAds(String nccAdgroupId) {
+        return get("/ncc/ads", "nccAdgroupId=" + encode(nccAdgroupId),
+                new ParameterizedTypeReference<List<JsonNode>>() {}).stream()
+                .map(n -> new AdRef(n.path("nccAdId").asText(), n.path("ad").path("headline").asText("")))
+                .toList();
+    }
+
+    @Override
+    public void deleteAd(String nccAdId) {
+        delete("/ncc/ads/" + nccAdId, "");
+    }
+
+    @Override
     public void setAdgroupPaused(String nccAdgroupId, boolean paused) {
         put("/ncc/adgroups/" + nccAdgroupId, "fields=userLock", Map.of(
                 "nccAdgroupId", nccAdgroupId,

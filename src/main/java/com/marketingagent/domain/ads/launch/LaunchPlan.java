@@ -24,6 +24,7 @@ import java.util.List;
  * @param pauseKeywords  이 그룹에 이미 있는 키워드 중 끌 것(돈만 쓰고 고객과 안 맞는 검색어)
  * @param resumeKeywords 이 그룹에 이미 있는데 꺼져 있는 키워드 중 다시 켤 것
  * @param resumeCampaign true 면 꺼져 있는 캠페인을 마지막에 다시 켠다(멈춰 둔 캠페인에서 새 광고를 시작할 때)
+ * @param pruneAds true 면 이 그룹의 소재 중 계획에 없는 제목의 소재를 지운다(네이버는 그룹당 소재 5개까지)
  * @param pauseOtherAdgroups true 면 같은 캠페인의 다른 광고그룹을 꺼 둔다(이 그룹에만 광고비를 쓰게)
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -46,7 +47,8 @@ public record LaunchPlan(
         List<String> pauseKeywords,
         List<String> resumeKeywords,
         Boolean resumeCampaign,
-        Boolean pauseOtherAdgroups
+        Boolean pauseOtherAdgroups,
+        Boolean pruneAds
 ) {
     /**
      * 키워드를 데이터로 고르는 기준. 있으면 keywords 는 후보로만 쓰고, 넣을 키워드와 입찰가는 분석 결과로 정한다.
