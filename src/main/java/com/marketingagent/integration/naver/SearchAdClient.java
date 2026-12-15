@@ -66,6 +66,10 @@ public interface SearchAdClient {
     default void setCampaignPaused(String nccCampaignId, boolean paused) {
     }
 
+    /** 광고그룹을 끄거나 켠다(userLock). 새 광고 계획이 같은 캠페인의 다른 그룹을 꺼 둘 때 쓴다. */
+    default void setAdgroupPaused(String nccAdgroupId, boolean paused) {
+    }
+
     /**
      * 광고그룹 노출 매체를 '검색 매체만'(네이버 검색 + 검색 파트너, 콘텐츠 매체 제외)으로 맞춘다.
      *

@@ -525,6 +525,13 @@ public class NaverSearchAdClient implements SearchAdClient {
                 "userLock", paused));
     }
 
+    @Override
+    public void setAdgroupPaused(String nccAdgroupId, boolean paused) {
+        put("/ncc/adgroups/" + nccAdgroupId, "fields=userLock", Map.of(
+                "nccAdgroupId", nccAdgroupId,
+                "userLock", paused));
+    }
+
     /**
      * MEDIA_TARGET 을 type 2(매체 유형 선택) · search [naver, partner] · contents [] 로 맞춘다.
      * white/black 의 목록은 null 이 아니라 빈 배열이어야 네이버가 받는다.

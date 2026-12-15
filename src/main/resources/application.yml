@@ -140,6 +140,8 @@ ads:
     # true 면 서버가 뜰 때 resources/ads-launch/*.json 의 새 광고(광고그룹·소재·키워드)를 네이버에 만든다.
     # 이미 있는 것은 건너뛰므로 켜 둔 채 재시작해도 된다
     enabled: ${ADS_LAUNCH_ENABLED:false}
+    # 파일 이름을 쉼표로 적으면 그 계획만 적용한다. 비우면 전부
+    only: ${ADS_LAUNCH_ONLY:}
 
 affiliate:
   # 브랜드커넥트 상품 블로그 글. 네이버 개발자센터 "검색" API 키(쇼핑)로 상품 실제 정보를 확인한다

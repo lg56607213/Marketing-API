@@ -58,6 +58,8 @@ public class AdLaunchService {
     static final String TYPE_DELETE = "키워드 삭제";
     static final String TYPE_PAUSE = "키워드 중지";
     static final String TYPE_RESUME = "키워드 재개";
+    static final String TYPE_GROUP_PAUSE = "광고그룹 중지";
+    static final String TYPE_CAMPAIGN_RESUME = "캠페인 재개";
     private static final int TARGET_RANK = 3;
     private static final int HEADLINE_MAX = 15;
     private static final int DESCRIPTION_MAX = 45;
@@ -135,6 +137,18 @@ public class AdLaunchService {
                     "캠페인 " + campaign.name() + "에 새 광고그룹을 만들었습니다. 사이트 " + channel.key(), idle));
         }
 
+        if (!dry) {
+            // 새 그룹은 검색 매체에만 노출한다(콘텐츠 매체 제외). 실패해도 나머지는 진행한다
+            try {
+                client.ensureSearchOnlyMedia(adgroupId);
+            } catch (RuntimeException e) {
+                log.error("노출 매체를 검색만으로 맞추지 못했습니다: {}", plan.adgroupName(), e);
+            }
+            if (Boolean.TRUE.equals(plan.pauseOtherAdgroups())) {
+                pauseOtherAdgroups(client, campaign, adgroupId, plan, actions, idle);
+            }
+        }
+
         // 2) 소재: 같은 제목이 없는 것만 넣는다(실패한 소재는 다음 실행에서 다시 시도된다)
         if (!dry) {
             Set<String> headlines = new HashSet<>(client.listAdHeadlines(adgroupId));
@@ -169,6 +183,7 @@ public class AdLaunchService {
             } else {
                 analyzeAndApply(scope, plan, campaign.nccCampaignId(), adgroupId, actions, notes);
             }
+            resumeCampaign(client, campaign, adgroupId, plan, dry, actions, notes, idle);
             return saveEconomicsAndFinish(scope, plan, campaign.nccCampaignId(), dry, actions, notes);
         }
 
@@ -217,7 +232,61 @@ public class AdLaunchService {
                     status));
         }
 
+        resumeCampaign(client, campaign, adgroupId, plan, dry, actions, notes, idle);
         return saveEconomicsAndFinish(scope, plan, campaign.nccCampaignId(), dry, actions, notes);
+    }
+
+    /** 같은 캠페인의 다른 광고그룹 중 켜져 있는 것을 끈다. 이 그룹에만 광고비를 쓰게 하려는 것이다. */
+    private void pauseOtherAdgroups(SearchAdClient client, NccCampaign campaign, String adgroupId, LaunchPlan plan,
+            List<Action> actions, String idle) {
+        for (NccAdgroup g : client.listAdgroups(campaign.nccCampaignId())) {
+            if (adgroupId.equals(g.nccAdgroupId()) || Boolean.TRUE.equals(g.userLock())) {
+                continue;
+            }
+            String status = idle;
+            try {
+                client.setAdgroupPaused(g.nccAdgroupId(), true);
+            } catch (RuntimeException e) {
+                log.error("광고그룹 중지 실패: {}", g.name(), e);
+                status = AutopilotService.STATUS_FAILED;
+            }
+            actions.add(new Action(TYPE_GROUP_PAUSE, g.name(), "노출 중", "중지",
+                    "광고그룹 " + plan.adgroupName() + " 에만 광고비를 쓰도록 꺼 둡니다. 운영 계획 파일로 바꿈", status));
+        }
+    }
+
+    /**
+     * 꺼져 있는 캠페인을 다시 켠다. 이 그룹에 켜진 키워드가 하나도 없으면 켜지 않는다(광고할 것이 없는 채로 켜지 않게).
+     * 다른 그룹을 끄라고 했는데 아직 켜진 그룹이 남아 있어도 켜지 않는다(끄지 못한 그룹에 광고비가 나가지 않게).
+     */
+    private void resumeCampaign(SearchAdClient client, NccCampaign campaign, String adgroupId, LaunchPlan plan,
+            boolean dry, List<Action> actions, List<String> notes, String idle) {
+        if (dry || !Boolean.TRUE.equals(plan.resumeCampaign()) || !Boolean.TRUE.equals(campaign.userLock())) {
+            return;
+        }
+        boolean hasLiveKeyword = client.listKeywords(adgroupId).stream()
+                .anyMatch(k -> !Boolean.TRUE.equals(k.userLock()));
+        if (!hasLiveKeyword) {
+            notes.add("광고그룹 '" + plan.adgroupName() + "'에 켜진 키워드가 없어 캠페인을 다시 켜지 않았습니다.");
+            return;
+        }
+        if (Boolean.TRUE.equals(plan.pauseOtherAdgroups())) {
+            boolean otherLive = client.listAdgroups(campaign.nccCampaignId()).stream()
+                    .anyMatch(g -> !adgroupId.equals(g.nccAdgroupId()) && !Boolean.TRUE.equals(g.userLock()));
+            if (otherLive) {
+                notes.add("꺼야 할 다른 광고그룹이 아직 켜져 있어 캠페인을 다시 켜지 않았습니다.");
+                return;
+            }
+        }
+        String status = idle;
+        try {
+            client.setCampaignPaused(campaign.nccCampaignId(), false);
+        } catch (RuntimeException e) {
+            log.error("캠페인 재개 실패: {}", campaign.name(), e);
+            status = AutopilotService.STATUS_FAILED;
+        }
+        actions.add(new Action(TYPE_CAMPAIGN_RESUME, campaign.name(), "중지됨", "노출 재개",
+                "광고그룹 " + plan.adgroupName() + " 로 광고를 다시 시작합니다. 운영 계획 파일로 바꿈", status));
     }
 
     private void switchKeywords(SearchAdClient client, String adgroupId, LaunchPlan plan, List<Action> actions,
