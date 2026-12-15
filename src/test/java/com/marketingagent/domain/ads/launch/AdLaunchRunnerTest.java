@@ -28,6 +28,8 @@ class AdLaunchRunnerTest {
             assertThat(plan.resumeCampaign()).isTrue();
             assertThat(plan.pauseOtherAdgroups()).isTrue();
             assertThat(plan.saveEconomics()).isFalse();
+            assertThat(plan.pruneAds()).isTrue();
+            assertThat(plan.ads()).hasSizeLessThanOrEqualTo(5);
             assertThat(plan.ads()).isNotEmpty().allSatisfy(ad -> {
                 assertThat(ad.headline().length()).isLessThanOrEqualTo(15);
                 assertThat(ad.description().length()).isLessThanOrEqualTo(45);
