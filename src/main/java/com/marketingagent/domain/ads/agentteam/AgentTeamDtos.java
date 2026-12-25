@@ -9,13 +9,16 @@ public final class AgentTeamDtos {
 
     private AgentTeamDtos() {}
 
-    /** 기간 합계. leads 는 사이트 문의, conversions 는 네이버 전환 추적. */
+    /** 기간 합계. leads 는 광고로 들어온 사이트 문의, conversions 는 네이버 전환 추적. */
     public record Totals(long imp, long clk, long cost, long leads, long conversions) {
         public static final Totals EMPTY = new Totals(0, 0, 0, 0, 0);
 
-        /** 문의 + 네이버 전환 */
+        /**
+         * 광고 성과 건수. 신청 폼 문의 1건은 사이트 문의와 네이버 전환에 모두 잡히므로 더하지 않고 큰 쪽을 쓴다.
+         * (네이버 전환에는 전화 버튼 클릭도 들어 있어 문의보다 많을 수 있고, 추적이 막히면 문의가 더 많을 수 있다)
+         */
         public long results() {
-            return leads + conversions;
+            return Math.max(leads, conversions);
         }
 
         public long cpa() {

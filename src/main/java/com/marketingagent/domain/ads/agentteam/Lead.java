@@ -18,6 +18,9 @@ import lombok.NoArgsConstructor;
 @Table(name = "leads")
 public class Lead extends BaseEntity {
 
+    /** 키워드 값 없이 네이버 광고 클릭 표시(NaPm)만 있을 때 사이트가 보내는 매체 값 */
+    static final String AD_MEDIA = "naver_ad";
+
     @Column(name = "ad_account_id", nullable = false)
     private Long adAccountId;
 
@@ -71,8 +74,9 @@ public class Lead extends BaseEntity {
         this.receivedAt = receivedAt;
     }
 
-    /** 광고 클릭으로 들어온 문의인지(네이버 자동 추적 값이 있는지) */
+    /** 광고 클릭으로 들어온 문의인지(네이버 자동 추적 값이 있거나, 사이트가 네이버 광고 클릭으로 표시했는지) */
     public boolean fromAd() {
-        return (nccKeywordId != null && !nccKeywordId.isBlank()) || (keyword != null && !keyword.isBlank());
+        return (nccKeywordId != null && !nccKeywordId.isBlank()) || (keyword != null && !keyword.isBlank())
+                || AD_MEDIA.equals(media);
     }
 }

@@ -7,6 +7,7 @@ import com.marketingagent.domain.ads.AdCampaignRepository;
 import com.marketingagent.domain.ads.AdSyncService;
 import com.marketingagent.domain.ads.agentteam.AgentTeamDtos.RunResult;
 import com.marketingagent.support.TestAccounts;
+import java.time.LocalDateTime;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -42,6 +43,10 @@ class AgentTeamServiceTest {
     private AgentTeamMail mail;
     @Autowired
     private JdbcTemplate jdbc;
+    @Autowired
+    private AgentTeamRunRepository runRepository;
+    @Autowired
+    private com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
     @Test
     void oneCycleCollectsFactsReportsAndRecords() {
@@ -62,6 +67,10 @@ class AgentTeamServiceTest {
                 assertThat(l.fromAd()).isTrue();
             });
 
+            // 광고와 상관없이 들어온 문의는 누적 수에만 남고 광고 성과에는 넣지 않는다
+            leadController.receive("test-lead-token", new LeadController.LeadRequest("testsite", "quote", null, null,
+                    "google.com", null, "M", "/quote"));
+
             RunResult r = service.run(acc, "MANUAL", false);
 
             assertThat(r.id()).isNotNull();
@@ -73,7 +82,7 @@ class AgentTeamServiceTest {
                     .singleElement()
                     .satisfies(f -> {
                         assertThat(f.today().leads()).isEqualTo(1);
-                        assertThat(f.leadsTotal()).isEqualTo(1);
+                        assertThat(f.leadsTotal()).isEqualTo(2);
                     });
             // 메일은 요청하지 않았고 바뀐 것도 없으면 보내지 않는다
             assertThat(service.runs(acc)).first().satisfies(item -> assertThat(item.id()).isEqualTo(r.id()));
@@ -85,6 +94,33 @@ class AgentTeamServiceTest {
             assertThat(m.html()).contains("1. 소요 자금 대비 성과").contains("2. 키워드별").contains("3. 마케팅 현황 분석")
                     .contains("4. 경쟁사 동향").contains("자금관리팀");
         });
+    }
+
+    @Test
+    void budgetChangeIsRememberedPastTwentyRuns() {
+        accounts.runAs(OWNER + 2, acc -> {
+            adSyncService.sync(acc, 3);
+            AdCampaign c = campaignRepository.findByAdAccountIdOrderByNameAsc(acc).get(0);
+            LocalDateTime changed = LocalDateTime.now().minusDays(5);
+            var advice = new AgentTeamDtos.BudgetAdvice(c.getNccCampaignId(), c.getName(), "확대", 8_000, 10_000, 100_000, "늘림");
+            var action = new AgentTeamDtos.ActionRecord("일예산", c.getName(), c.getName(), "8,000원", "10,000원", "늘림", "반영됨");
+            saveRun(acc, changed, List.of(advice), List.of(action));
+            for (int i = 1; i <= 25; i++) {
+                saveRun(acc, changed.plusHours(3L * i), List.of(), List.of());
+            }
+            assertThat(service.lastBudgetChange(acc, c.getNccCampaignId(), LocalDateTime.now()).at()).isNotNull();
+        });
+    }
+
+    private void saveRun(Long acc, LocalDateTime at, List<AgentTeamDtos.BudgetAdvice> advice,
+            List<AgentTeamDtos.ActionRecord> actions) {
+        try {
+            String json = objectMapper.writeValueAsString(new RunResult(null, at, "SCHEDULE", "기록", List.of(), advice,
+                    List.of(), actions, List.of(), false, false, null));
+            runRepository.save(new AgentTeamRun(acc, at, "SCHEDULE", "기록", actions.size(), false, json));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @Test
