@@ -47,6 +47,16 @@ class BudgetAdvisorTest {
     }
 
     @Test
+    void sameInquiryInBothTrackersIsCountedOnce() {
+        // 문의 2건이 사이트와 네이버에 모두 잡혔다: 4건(17만 5천 원)이 아니라 2건(35만 원)
+        Totals t = new Totals(10000, 200, 700_000, 2, 2);
+        assertThat(t.results()).isEqualTo(2);
+        assertThat(t.cpa()).isEqualTo(350_000);
+        // 전화 클릭까지 잡힌 네이버 전환이 더 많으면 그 수를 쓴다
+        assertThat(new Totals(0, 0, 0, 1, 3).results()).isEqualTo(3);
+    }
+
+    @Test
     void neverGoesBelowTheFloor() {
         CampaignFacts f = facts(10_000, 50_000, new Totals(1000, 20, 70_000, 0, 0), new Totals(2000, 40, 140_000, 0, 0));
         BudgetAdvice a = BudgetAdvisor.advise(f, NOW, null, false);

@@ -246,7 +246,7 @@ function CampaignCard({ f, advice }: { f: AgentCampaignFacts; advice?: AgentRunR
             </thead>
             <tbody>
               {rows.map(([label, t]) => {
-                const results = t.leads + t.conversions
+                const results = Math.max(t.leads, t.conversions)
                 return (
                   <tr key={label}>
                     <td className={TD}>{label}</td>
