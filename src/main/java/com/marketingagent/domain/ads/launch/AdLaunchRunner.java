@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.marketingagent.common.security.SystemTask;
 import com.marketingagent.domain.ads.autopilot.AutopilotDtos.RunResult;
 import java.io.InputStream;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -65,6 +67,10 @@ public class AdLaunchRunner {
             }
             try (InputStream in = resource.getInputStream()) {
                 LaunchPlan plan = objectMapper.readValue(in, LaunchPlan.class);
+                if (plan.expired(LocalDate.now(ZoneId.of("Asia/Seoul")))) {
+                    log.info("새 광고 계획 {} 은 {} 에 끝나 적용하지 않습니다", resource.getFilename(), plan.expiresOn());
+                    continue;
+                }
                 RunResult result = SystemTask.callFor(plan.accountId(), () -> launchService.launch(plan));
                 log.info("새 광고 계획 {} 적용: {}", resource.getFilename(), result.summary());
             } catch (Exception e) {

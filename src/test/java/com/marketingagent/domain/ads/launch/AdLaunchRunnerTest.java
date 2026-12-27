@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.InputStream;
+import java.time.LocalDate;
 import org.junit.jupiter.api.Test;
 
 class AdLaunchRunnerTest {
@@ -25,6 +26,8 @@ class AdLaunchRunnerTest {
         try (InputStream in = getClass().getResourceAsStream("/ads-launch/mytruck-porter-now.json")) {
             LaunchPlan plan = new ObjectMapper().readValue(in, LaunchPlan.class);
             assertThat(plan.campaignName()).isEqualTo("Mytruck");
+            assertThat(plan.expired(LocalDate.of(2026, 12, 25))).isFalse();
+            assertThat(plan.expired(LocalDate.of(2026, 12, 26))).isTrue();
             assertThat(plan.resumeCampaign()).isTrue();
             assertThat(plan.pauseOtherAdgroups()).isTrue();
             assertThat(plan.saveEconomics()).isFalse();

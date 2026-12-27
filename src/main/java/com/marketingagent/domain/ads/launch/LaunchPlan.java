@@ -1,6 +1,7 @@
 package com.marketingagent.domain.ads.launch;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -26,6 +27,7 @@ import java.util.List;
  * @param resumeCampaign true 면 꺼져 있는 캠페인을 마지막에 다시 켠다(멈춰 둔 캠페인에서 새 광고를 시작할 때)
  * @param pruneAds true 면 이 그룹의 소재 중 계획에 없는 제목의 소재를 지운다(네이버는 그룹당 소재 5개까지)
  * @param pauseOtherAdgroups true 면 같은 캠페인의 다른 광고그룹을 꺼 둔다(이 그룹에만 광고비를 쓰게)
+ * @param expiresOn 계획의 마지막 날(YYYY-MM-DD). 지나면 서버가 다시 떠도 적용하지 않는다
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record LaunchPlan(
@@ -48,8 +50,14 @@ public record LaunchPlan(
         List<String> resumeKeywords,
         Boolean resumeCampaign,
         Boolean pauseOtherAdgroups,
-        Boolean pruneAds
+        Boolean pruneAds,
+        String expiresOn
 ) {
+    /** 가격 행사가 끝난 계획이 서버 재시작으로 다시 살아나지 않게 한다. */
+    public boolean expired(LocalDate today) {
+        return expiresOn != null && !expiresOn.isBlank() && LocalDate.parse(expiresOn).isBefore(today);
+    }
+
     /**
      * 키워드를 데이터로 고르는 기준. 있으면 keywords 는 후보로만 쓰고, 넣을 키워드와 입찰가는 분석 결과로 정한다.
      *

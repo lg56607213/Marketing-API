@@ -1168,3 +1168,35 @@ export interface AgentRunResult {
   todo: string[]; aiUsed: boolean; mailed: boolean; mailNote: string | null
 }
 export interface AgentRunListItem { id: number; ranAt: string; trigger: string; summary: string; actionsApplied: number; mailed: boolean }
+
+export interface AdControlOverview {
+  bizmoney: number
+  recordOnly: boolean
+  campaigns: {
+    id: string
+    name: string
+    paused: boolean
+    status: string | null
+    dailyBudget: number
+    adgroups: { id: string; name: string; paused: boolean; status: string | null; bidAmt: number; keywords: number }[]
+  }[]
+}
+
+export interface NewAdgroupRequest {
+  campaignId: string
+  name: string
+  siteUrl: string
+  landingUrl: string
+  groupBid: number
+  keywords: { keyword: string; bid: number }[]
+  ads: { headline: string; description: string }[]
+  restricted: string[]
+}
+
+export interface NewAdgroupResult {
+  adgroupId: string
+  keywordsAdded: number
+  adsAdded: number
+  restrictedAdded: number
+  failures: string[]
+}
