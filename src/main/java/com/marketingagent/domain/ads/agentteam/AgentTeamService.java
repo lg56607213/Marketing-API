@@ -126,11 +126,12 @@ public class AgentTeamService {
         AccountScope scope = accountService.scope(accountId);
         LocalDateTime now = LocalDateTime.now();
         List<RunResult> history = recent(scope.id());
+        List<RunResult> budgetHistory = budgetHistory(scope.id(), now);
 
         List<CampaignFacts> facts = factsService.collect(scope, now, previousRank1(history));
         List<BudgetAdvice> advice = new ArrayList<>();
         for (CampaignFacts f : facts) {
-            LastChange last = lastBudgetChange(history, f.nccCampaignId());
+            LastChange last = lastBudgetChange(budgetHistory, f.nccCampaignId());
             advice.add(BudgetAdvisor.advise(f, now, last.at(), last.cut()));
         }
         Map<String, KeywordFact> pauseCandidates = pauseCandidates(facts);
@@ -660,8 +661,12 @@ public class AgentTeamService {
     // --- 기록 ---
 
     private List<RunResult> recent(Long accountId) {
+        return parse(runRepository.findTop20ByAdAccountIdOrderByIdDesc(accountId));
+    }
+
+    private List<RunResult> parse(List<AgentTeamRun> runs) {
         List<RunResult> list = new ArrayList<>();
-        for (AgentTeamRun r : runRepository.findTop20ByAdAccountIdOrderByIdDesc(accountId)) {
+        for (AgentTeamRun r : runs) {
             try {
                 list.add(fromJson(r.getContentJson()));
             } catch (RuntimeException e) {
@@ -681,6 +686,16 @@ public class AgentTeamService {
             }));
         }
         return map;
+    }
+
+    /** 예산 대기 기간을 판단할 기록. 하루 여러 번 돌면 최근 20회가 3일도 안 되므로 횟수가 아니라 날짜로 읽는다. */
+    private List<RunResult> budgetHistory(Long accountId, LocalDateTime now) {
+        return parse(runRepository.findByAdAccountIdAndRanAtGreaterThanEqualOrderByIdDesc(accountId,
+                now.minusDays(BudgetAdvisor.RAISE_COOLDOWN_DAYS + 1)));
+    }
+
+    LastChange lastBudgetChange(Long accountId, String nccCampaignId, LocalDateTime now) {
+        return lastBudgetChange(budgetHistory(accountId, now), nccCampaignId);
     }
 
     record LastChange(LocalDateTime at, boolean cut) {}

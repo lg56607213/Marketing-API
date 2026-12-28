@@ -119,7 +119,8 @@ public class CampaignFactsService {
         for (AdCampaign c : campaigns) {
             String cid = c.getNccCampaignId();
             List<String> notes = new ArrayList<>(accountNotes);
-            List<Lead> cLeads = leads.stream().filter(l -> cid.equals(l.getNccCampaignId())).toList();
+            // 직접 방문·일반 검색으로 온 문의는 광고비 성과가 아니므로 뺀다(누적 문의 수에는 남는다)
+            List<Lead> cLeads = leads.stream().filter(l -> cid.equals(l.getNccCampaignId())).filter(Lead::fromAd).toList();
 
             List<DailyPoint> points = dailyRepository.aggregateByDateForCampaign(accountId, cid, since, yesterday);
             Map<LocalDate, Long> leadsByDay = cLeads.stream().collect(Collectors.groupingBy(
