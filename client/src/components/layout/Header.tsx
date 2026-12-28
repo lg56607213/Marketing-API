@@ -12,6 +12,7 @@ const pageTitles: Record<string, string> = {
   '/onboarding': '업체 정보 · 광고 제안',
   '/analytics/briefings': '운영 브리핑',
   '/analytics/autopilot': '자동 운영',
+  '/analytics/control': '광고 켜고 끄기',
   '/analytics/keyword-hourly': '키워드 시간대별 유입',
   '/analytics/keyword-cost': '키워드별 광고비',
   '/agent-team': '마케팅 에이전트 팀',

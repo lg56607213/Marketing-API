@@ -22,6 +22,7 @@ import { AdAccountsPage } from '@/pages/analytics/AdAccountsPage'
 import { PlanPage } from '@/pages/analytics/PlanPage'
 import { BriefingPage } from '@/pages/analytics/BriefingPage'
 import { AutopilotPage } from '@/pages/analytics/AutopilotPage'
+import { AdControlPage } from '@/pages/analytics/AdControlPage'
 import { OnboardingPage } from '@/pages/OnboardingPage'
 import { GoalPage } from '@/pages/GoalPage'
 import { SubsidyPage } from '@/pages/SubsidyPage'
@@ -53,6 +54,7 @@ export default function App() {
           <Route path="/analytics/plan" element={<PlanPage />} />
           <Route path="/analytics/briefings" element={<BriefingPage />} />
           <Route path="/analytics/autopilot" element={<AutopilotPage />} />
+          <Route path="/analytics/control" element={<AdControlPage />} />
           <Route path="/analytics/ads" element={<AdPerformancePage />} />
           <Route path="/analytics/bids" element={<BidManagementPage />} />
           <Route path="/analytics/ad-report" element={<AdReportPage />} />

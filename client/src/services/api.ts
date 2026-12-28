@@ -51,6 +51,9 @@ import type {
   SearchQuerySyncResult,
   RestrictedKeyword,
   AdGroupSummary,
+  AdControlOverview,
+  NewAdgroupRequest,
+  NewAdgroupResult,
   SeoRow,
   SeoHealth,
   AdAccount,
@@ -284,6 +287,22 @@ export const keywordProposalApi = {
   apply: (request: ProposalApplyRequest) =>
     http
       .post<ApiResponse<AutopilotRun>>('/ads/keyword-proposals/apply', request, { params: account(), timeout: 120000 })
+      .then(unwrap),
+}
+
+// 광고 켜고 끄기: 네이버의 지금 상태를 바로 읽고 바꾼다
+export const adControlApi = {
+  overview: () =>
+    http.get<ApiResponse<AdControlOverview>>('/ads/control', { params: account(), timeout: 60000 }).then(unwrap),
+  campaignPaused: (campaignId: string, paused: boolean) =>
+    http.put(`/ads/control/campaigns/${campaignId}/paused`, null, { params: { ...account(), paused } }),
+  dailyBudget: (campaignId: string, amount: number) =>
+    http.put(`/ads/control/campaigns/${campaignId}/daily-budget`, null, { params: { ...account(), amount } }),
+  adgroupPaused: (campaignId: string, adgroupId: string, paused: boolean) =>
+    http.put(`/ads/control/campaigns/${campaignId}/adgroups/${adgroupId}/paused`, null, { params: { ...account(), paused } }),
+  createAdgroup: (request: NewAdgroupRequest) =>
+    http
+      .post<ApiResponse<NewAdgroupResult>>('/ads/control/adgroups', request, { params: account(), timeout: 120000 })
       .then(unwrap),
 }
 

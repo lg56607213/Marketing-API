@@ -14,6 +14,7 @@ import {
   ShoppingBag,
   Clock,
   Receipt,
+  Power,
 } from 'lucide-react'
 import { useAuthStore } from '@/store/authStore'
 import { cn } from '@/lib/utils'
@@ -38,6 +39,7 @@ const analyticsItems = [
   { to: '/analytics/plan', icon: Target, label: '운영 계획', exact: false },
   { to: '/analytics/briefings', icon: ClipboardList, label: '운영 브리핑', exact: false },
   { to: '/analytics/autopilot', icon: Bot, label: '자동 운영', exact: false },
+  { to: '/analytics/control', icon: Power, label: '광고 켜고 끄기', exact: false },
   { to: '/analytics/ads', icon: MousePointerClick, label: '검색광고 성과', exact: false },
   { to: '/analytics/bids', icon: Gavel, label: '입찰가 조정', exact: false },
   { to: '/analytics/ad-report', icon: FileBarChart, label: 'AI 광고 리포트', exact: false },
