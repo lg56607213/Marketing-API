@@ -7,7 +7,7 @@ import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
-/** 브랜드커넥트 상품 1개로 만든 블로그 글 초안. 발행은 사용자가 직접 한다. */
+/** 브랜드커넥트 상품(1개 또는 비교 2~4개)으로 만든 블로그 글 초안. 발행은 사용자가 직접 한다. */
 @Entity
 @Getter
 @NoArgsConstructor
@@ -40,6 +40,10 @@ public class AffiliatePost extends BaseEntity {
 
     @Column(columnDefinition = "TEXT")
     private String photoCaptions;
+
+    /** 함께 비교할 상품들(JSON). 비교 글이 아니면 null */
+    @Column(columnDefinition = "MEDIUMTEXT")
+    private String compareJson;
 
     @Column(length = 100)
     private String keyword;
@@ -81,6 +85,10 @@ public class AffiliatePost extends BaseEntity {
 
     public void product(String productJson) {
         this.productJson = productJson;
+    }
+
+    public void compare(String compareJson) {
+        this.compareJson = compareJson;
     }
 
     public void written(String title, String postJson) {

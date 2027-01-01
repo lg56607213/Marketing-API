@@ -6,6 +6,8 @@ import com.marketingagent.common.crypto.SecretCipher;
 import com.marketingagent.common.exception.BadRequestException;
 import com.marketingagent.common.exception.ResourceNotFoundException;
 import com.marketingagent.common.security.CurrentUser;
+import com.marketingagent.domain.affiliate.AffiliateDtos.CompareInput;
+import com.marketingagent.domain.affiliate.AffiliateDtos.CompareItem;
 import com.marketingagent.domain.affiliate.AffiliateDtos.PostRequest;
 import com.marketingagent.domain.affiliate.AffiliateDtos.PostView;
 import com.marketingagent.domain.affiliate.AffiliateDtos.SettingsRequest;
@@ -31,6 +33,8 @@ import org.springframework.stereotype.Service;
 public class AffiliateService {
 
     static final int MAX_PHOTOS = 10;
+    /** 대표 상품 말고 함께 비교할 수 있는 상품 수. */
+    static final int MAX_COMPARE = 3;
 
     private final AffiliatePostRepository repository;
     private final NaverShopClient shopClient;
@@ -126,10 +130,25 @@ public class AffiliateService {
     private PostView generate(AffiliatePost post) {
         List<String> captions = captions(post);
         try {
-            ShopItem item = shopClient.find(credentials(post.getCompanyId()), post.getProductName(), post.getLinkUrl());
+            Credentials creds = credentials(post.getCompanyId());
+            ShopItem item = shopClient.find(creds, post.getProductName(), post.getLinkUrl());
             post.product(item == null ? null : objectMapper.writeValueAsString(item));
-            Draft d = writer.write(post.getProductName(), item, post.getProductNotes(), post.getReview(), captions,
-                    post.getKeyword());
+            List<CompareItem> others = compareWith(post).stream()
+                    .map(c -> new CompareItem(c.productName(), c.linkUrl(), c.productNotes(), c.review(),
+                            shopClient.find(creds, c.productName(), c.linkUrl())))
+                    .toList();
+            Draft d;
+            if (others.isEmpty()) {
+                d = writer.write(post.getProductName(), item, post.getProductNotes(), post.getReview(), captions,
+                        post.getKeyword());
+            } else {
+                post.compare(objectMapper.writeValueAsString(others));
+                List<CompareItem> all = new ArrayList<>();
+                all.add(new CompareItem(post.getProductName(), post.getLinkUrl(), post.getProductNotes(),
+                        post.getReview(), item));
+                all.addAll(others);
+                d = writer.writeComparison(all, captions, post.getKeyword());
+            }
             post.written(d.title(), objectMapper.writeValueAsString(d));
         } catch (Exception e) {
             log.warn("상품 글 생성 실패: {} {}", post.getProductName(), e.getMessage());
@@ -147,6 +166,7 @@ public class AffiliateService {
         if (link == null || !validLink(link)) {
             throw new BadRequestException("브랜드커넥트에서 받은 판매 링크(https://...)를 넣어 주세요.");
         }
+        List<CompareItem> others = compareItems(name, req.compareWith());
         List<String> caps = req.photoCaptions() == null ? List.of() : req.photoCaptions();
         if (caps.size() > MAX_PHOTOS) {
             throw new BadRequestException("사진은 상품당 " + MAX_PHOTOS + "장까지 넣을 수 있습니다.");
@@ -156,9 +176,38 @@ public class AffiliateService {
         try {
             post.input(cut(name, 200), link, trim(req.productNotes()), trim(req.review()),
                     objectMapper.writeValueAsString(clean), cut(trim(req.keyword()), 100));
+            post.compare(others.isEmpty() ? null : objectMapper.writeValueAsString(others));
         } catch (Exception e) {
-            throw new BadRequestException("사진 설명을 읽지 못했습니다.");
+            throw new BadRequestException("입력한 내용을 저장하지 못했습니다.");
         }
+    }
+
+    /** 비교할 상품 입력을 확인한다. 이름과 링크가 모두 빈 칸은 건너뛴다. */
+    static List<CompareItem> compareItems(String mainName, List<CompareInput> in) {
+        List<CompareItem> out = new ArrayList<>();
+        List<String> names = new ArrayList<>(List.of(mainName));
+        for (CompareInput c : in == null ? List.<CompareInput>of() : in) {
+            String name = c == null ? null : trim(c.productName());
+            String link = c == null ? null : trim(c.linkUrl());
+            if (name == null && link == null) {
+                continue;
+            }
+            if (name == null) {
+                throw new BadRequestException("비교할 상품의 이름을 넣어 주세요.");
+            }
+            if (link != null && !validLink(link)) {
+                throw new BadRequestException("비교할 상품의 판매 링크는 https:// 로 시작하는 주소로 넣어 주세요.");
+            }
+            if (names.contains(name)) {
+                throw new BadRequestException("같은 상품이 두 번 들어 있습니다: " + name);
+            }
+            names.add(name);
+            out.add(new CompareItem(cut(name, 200), link, trim(c.productNotes()), trim(c.review()), null));
+        }
+        if (out.size() > MAX_COMPARE) {
+            throw new BadRequestException("한 글에서 비교할 상품은 모두 " + (MAX_COMPARE + 1) + "개까지 넣을 수 있습니다.");
+        }
+        return out;
     }
 
     static boolean validLink(String link) {
@@ -191,10 +240,21 @@ public class AffiliateService {
         }
     }
 
+    private List<CompareItem> compareWith(AffiliatePost p) {
+        try {
+            return p.getCompareJson() == null ? List.of()
+                    : objectMapper.readValue(p.getCompareJson(), new TypeReference<List<CompareItem>>() {});
+        } catch (Exception e) {
+            throw new IllegalStateException("저장해 둔 비교 상품을 읽지 못했습니다", e);
+        }
+    }
+
     private PostView view(AffiliatePost p) {
         ShopItem item = null;
         Draft draft = null;
+        List<CompareItem> others = List.of();
         try {
+            others = compareWith(p);
             if (p.getProductJson() != null) {
                 item = objectMapper.readValue(p.getProductJson(), ShopItem.class);
             }
@@ -205,7 +265,7 @@ public class AffiliateService {
             log.warn("상품 글 읽기 실패 id={} {}", p.getId(), e.getMessage());
         }
         return new PostView(p.getId(), p.getProductName(), p.getLinkUrl(), p.getKeyword(), p.getStatus(), p.getError(),
-                item, draft, captions(p), AffiliateWriter.DISCLOSURE, p.getCreatedAt());
+                item, others, draft, captions(p), AffiliateWriter.DISCLOSURE, p.getCreatedAt());
     }
 
     private static String trim(String s) {

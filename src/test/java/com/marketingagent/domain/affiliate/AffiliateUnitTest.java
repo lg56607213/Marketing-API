@@ -4,6 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.marketingagent.common.exception.BadRequestException;
+import com.marketingagent.domain.affiliate.AffiliateDtos.CompareInput;
+import com.marketingagent.domain.affiliate.AffiliateDtos.CompareItem;
 import com.marketingagent.domain.affiliate.AffiliateWriter.Draft;
 import com.marketingagent.domain.affiliate.NaverShopClient.ShopItem;
 import java.time.LocalDate;
@@ -87,5 +90,78 @@ class AffiliateUnitTest {
         assertThat(AffiliateService.validLink("https://naver.me/5abcDEF")).isTrue();
         assertThat(AffiliateService.validLink("javascript:alert(1)")).isFalse();
         assertThat(AffiliateService.validLink("그냥 글자")).isFalse();
+    }
+
+    private static ShopItem shop(String title, Long price, String brand, String image) {
+        return new ShopItem(title, null, image, price, "몰", "1", brand, null, "생활/건강");
+    }
+
+    private static List<CompareItem> two() {
+        return List.of(
+                new CompareItem("텀블러A", "https://naver.me/a", "용량 887ml", "두 달 써 봄", shop("텀블러A", 39800L, "가", "https://x.pstatic.net/a.jpg")),
+                new CompareItem("텀블러B", null, null, null, shop("텀블러B", null, null, "https://x.pstatic.net/b.jpg")));
+    }
+
+    @Test
+    void 광고_표시_문구는_네이버가_안내한_문장_그대로다() {
+        assertThat(AffiliateWriter.DISCLOSURE)
+                .isEqualTo("이 포스팅은 네이버 쇼핑 커넥트 활동의 일환으로, 판매 발생 시 수수료를 제공받습니다.");
+    }
+
+    @Test
+    void 비교_프롬프트는_상품마다_후기_여부를_따로_적는다() {
+        String p = AffiliateWriter.comparePrompt(two(), List.of(), null, LocalDate.of(2027, 1, 1));
+        String a = p.substring(p.indexOf("상품 A"), p.indexOf("상품 B"));
+        String b = p.substring(p.indexOf("상품 B"));
+        assertThat(a).contains("두 달 써 봄").doesNotContain("체험담 금지");
+        assertThat(b).contains("체험담 금지").contains("P1: 상품 A 대표 사진").contains("P2: 상품 B 대표 사진");
+        assertThat(p).contains("텀블러A 비교");
+    }
+
+    @Test
+    void 비교표는_가격과_브랜드를_확인된_값으로_넣고_빈칸은_확인_안_됨으로_채운다() throws Exception {
+        String raw = "{\"title\":\"텀블러 비교\",\"tags\":[\"텀블러\"],"
+                + "\"table\":[{\"label\":\"가격\",\"values\":[\"1원\",\"2원\"]},{\"label\":\"용량\",\"values\":[\"887ml\"]},"
+                + "{\"label\":\"무게\",\"values\":[]}],"
+                + "\"sections\":[{\"heading\":\"결론\",\"body\":\"가\",\"photo\":null,\"item\":null},"
+                + "{\"heading\":\"A\",\"body\":\"나\",\"photo\":\"P2\",\"item\":\"A\"},"
+                + "{\"heading\":\"B\",\"body\":\"다\",\"photo\":null,\"item\":\"b\"}]}";
+        Draft d = AffiliateWriter.parseComparison(om, raw, two(), List.of());
+        assertThat(d.table()).extracting(AffiliateWriter.TableRow::label)
+                .containsExactly("네이버 쇼핑 가격(작성일 기준)", "브랜드", "용량");
+        assertThat(d.table().get(0).values()).containsExactly("39,800원", "확인 안 됨");
+        assertThat(d.table().get(2).values()).containsExactly("887ml", "확인 안 됨");
+        // 다른 상품 사진은 떼고 제 사진을 붙인다
+        assertThat(d.sections()).extracting(AffiliateWriter.Section::photo).containsExactly(null, "P1", "P2");
+        assertThat(d.sections()).extracting(AffiliateWriter.Section::item).containsExactly(null, "A", "B");
+    }
+
+    @Test
+    void 비교_글에서_빠진_상품이_있으면_실패로_본다() {
+        String raw = "{\"title\":\"비교\",\"sections\":[{\"heading\":\"A\",\"body\":\"나\",\"item\":\"A\"}]}";
+        assertThatThrownBy(() -> AffiliateWriter.parseComparison(om, raw, two(), List.of()))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("텀블러B");
+    }
+
+    @Test
+    void 비교_상품_입력을_확인한다() {
+        assertThat(AffiliateService.compareItems("가", null)).isEmpty();
+        assertThat(AffiliateService.compareItems("가", List.of(new CompareInput(" ", "", null, null)))).isEmpty();
+        assertThat(AffiliateService.compareItems("가", List.of(new CompareInput("나", null, null, null)))).hasSize(1);
+        for (List<CompareInput> bad : List.of(
+                List.of(new CompareInput("가", null, null, null)),
+                List.of(new CompareInput(null, "https://naver.me/a", null, null)),
+                List.of(new CompareInput("나", "javascript:x", null, null)),
+                List.of(new CompareInput("나", null, null, null), new CompareInput("다", null, null, null),
+                        new CompareInput("라", null, null, null), new CompareInput("마", null, null, null)))) {
+            assertThatThrownBy(() -> AffiliateService.compareItems("가", bad)).isInstanceOf(BadRequestException.class);
+        }
+    }
+
+    @Test
+    void 예전에_저장한_글도_그대로_읽는다() throws Exception {
+        Draft d = om.readValue("{\"title\":\"t\",\"tags\":[],\"sections\":[{\"heading\":\"h\",\"body\":\"b\",\"photo\":null}],\"summary\":\"\"}", Draft.class);
+        assertThat(d.table()).isNull();
+        assertThat(d.sections().get(0).item()).isNull();
     }
 }

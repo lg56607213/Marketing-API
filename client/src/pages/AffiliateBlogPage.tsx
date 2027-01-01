@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import {
   AlertCircle, Check, ChevronDown, ChevronUp, Copy, Download, ExternalLink, ImagePlus, Loader2, Plus, RefreshCw,
   ShoppingBag, Trash2, X,
@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { affiliateApi, apiMessage } from '@/services/api'
-import type { AffiliatePost, AffiliatePostRequest, AffiliateStatus } from '@/types'
+import type { AffiliateDraft, AffiliatePost, AffiliatePostRequest, AffiliateStatus } from '@/types'
 import { cn } from '@/lib/utils'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useSearchParams } from 'react-router-dom'
@@ -18,9 +18,13 @@ import { AffiliateKeyPanel } from '@/features/affiliate/AffiliateKeyPanel'
 
 const MAX_ITEMS = 10
 const MAX_PHOTOS = 10
+/** 대표 상품 말고 함께 비교할 수 있는 상품 수 */
+const MAX_COMPARE = 3
 
 /** 사용자가 올린 사진. 서버로 보내지 않고 이 브라우저에만 둔다. */
 type MyPhoto = { file: File; url: string; caption: string }
+
+type Other = { key: number; productName: string; linkUrl: string; productNotes: string; review: string }
 
 type Row = {
   key: number
@@ -30,14 +34,16 @@ type Row = {
   productNotes: string
   review: string
   photos: MyPhoto[]
+  others: Other[]
   state: 'idle' | 'writing' | 'done' | 'failed'
   error?: string
 }
 
 let seq = 1
 const newRow = (): Row => ({
-  key: seq++, productName: '', linkUrl: '', keyword: '', productNotes: '', review: '', photos: [], state: 'idle',
+  key: seq++, productName: '', linkUrl: '', keyword: '', productNotes: '', review: '', photos: [], others: [], state: 'idle',
 })
+const newOther = (): Other => ({ key: seq++, productName: '', linkUrl: '', productNotes: '', review: '' })
 
 const toRequest = (r: Row): AffiliatePostRequest => ({
   productName: r.productName.trim(),
@@ -46,6 +52,12 @@ const toRequest = (r: Row): AffiliatePostRequest => ({
   productNotes: r.productNotes.trim() || null,
   review: r.review.trim() || null,
   photoCaptions: r.photos.map((p) => p.caption.trim()),
+  compareWith: r.others.filter((o) => o.productName.trim() || o.linkUrl.trim()).map((o) => ({
+    productName: o.productName.trim(),
+    linkUrl: o.linkUrl.trim() || null,
+    productNotes: o.productNotes.trim() || null,
+    review: o.review.trim() || null,
+  })),
 })
 
 export function AffiliateBlogPage() {
@@ -139,6 +151,7 @@ function WritePanel({ onNeedKey }: { onNeedKey: () => void }) {
           <CardDescription className="text-xs leading-relaxed">
             ① 브랜드커넥트에서 상품을 고르고 판매 링크를 복사 → ② 아래에 상품명 · 링크를 넣기 (최대 {MAX_ITEMS}개) →
             ③ "글 만들기" → ④ 글마다 <b>사진 내려받기</b> · <b>본문 복사</b> → 네이버 블로그에 붙여 넣고 사진을 [사진 n] 자리에 올린 뒤 발행.
+            <b>비교할 상품 추가</b>를 누르면 여러 상품을 같은 기준으로 견준 비교 소개 글 한 편을 씁니다.
             네이버는 블로그 자동 발행을 막아 두어서 마지막 발행은 직접 해야 합니다.
           </CardDescription>
         </CardHeader>
@@ -200,6 +213,9 @@ function RowForm({ index, row, disabled, onChange, onRemove }: {
 }) {
   const [more, setMore] = useState(false)
 
+  const setOther = (key: number, patch: Partial<Other>) =>
+    onChange({ others: row.others.map((o) => (o.key === key ? { ...o, ...patch } : o)) })
+
   const addPhotos = (files: FileList | null) => {
     if (!files) return
     const next = [...row.photos]
@@ -239,6 +255,35 @@ function RowForm({ index, row, disabled, onChange, onRemove }: {
           {more ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
           상품 설명 · 내 후기 · 내 사진 {row.productNotes || row.review || row.photos.length ? '(입력함)' : '(넣을수록 글이 정확하고 좋아집니다)'}
         </button>
+        {row.others.map((o, i) => (
+          <div key={o.key} className="space-y-3 rounded-md border bg-muted/30 p-3">
+            <div className="flex items-center text-xs font-medium text-muted-foreground">
+              비교 상품 {String.fromCharCode(66 + i)}
+              <Button variant="ghost" size="icon" className="ml-auto h-6 w-6" title="비교 상품 빼기" disabled={disabled}
+                onClick={() => onChange({ others: row.others.filter((x) => x.key !== o.key) })}><X className="h-3.5 w-3.5" /></Button>
+            </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              <F label="상품명 *">
+                <Input value={o.productName} disabled={disabled} className="h-9" onChange={(e) => setOther(o.key, { productName: e.target.value })} />
+              </F>
+              <F label="판매 링크 (없으면 비교만 하고 링크는 넣지 않습니다)">
+                <Input value={o.linkUrl} disabled={disabled} className="h-9" placeholder="https://naver.me/..." onChange={(e) => setOther(o.key, { linkUrl: e.target.value })} />
+              </F>
+              <F label="상품 설명 (비교표는 여기 적힌 내용으로 채웁니다)">
+                <Textarea rows={3} value={o.productNotes} disabled={disabled} onChange={(e) => setOther(o.key, { productNotes: e.target.value })} />
+              </F>
+              <F label="내 후기 (직접 써 봤다면)">
+                <Textarea rows={3} value={o.review} disabled={disabled} onChange={(e) => setOther(o.key, { review: e.target.value })} />
+              </F>
+            </div>
+          </div>
+        ))}
+        {row.others.length < MAX_COMPARE && (
+          <Button variant="outline" size="sm" className="h-8 gap-1 text-xs" disabled={disabled}
+            onClick={() => { setMore(true); onChange({ others: [...row.others, newOther()] }) }}>
+            <Plus className="h-3.5 w-3.5" /> 비교할 상품 추가 ({row.others.length}/{MAX_COMPARE})
+          </Button>
+        )}
         {more && (
           <div className="grid gap-3 md:grid-cols-2">
             <F label="상품 설명 (상세페이지의 특징 · 구성 · 스펙을 복사해 붙여 넣기)">
@@ -281,13 +326,36 @@ function RowForm({ index, row, disabled, onChange, onRemove }: {
 /** 글에 실제로 들어가는 사진을 나오는 순서대로 번호 매긴다. [사진 1] = 내려받은 01 파일. */
 type Placed = { no: number; id: string; src: string | null; product: boolean; caption: string }
 
+/** 글에 나오는 상품들. 첫 번째가 A(P1), 비교 글이면 B(P2), C(P3).. */
+type Product = { code: string; name: string; link: string | null; image: string | null }
+
+const products = (post: AffiliatePost): Product[] => [
+  { code: 'A', name: post.productName, link: post.linkUrl, image: post.product?.image ?? null },
+  ...(post.compareWith ?? []).map((c, i) => ({
+    code: String.fromCharCode(66 + i), name: c.productName, link: c.linkUrl, image: c.product?.image ?? null,
+  })),
+]
+
+/** i 번째 섹션 바로 뒤에 넣을 상품 링크. 비교 글은 그 상품을 마지막으로 다룬 섹션 뒤, 보통 글은 두 번째 섹션 뒤. */
+const linkAfter = (post: AffiliatePost, d: AffiliateDraft, i: number): { label: string; link: string } | null => {
+  if (!d.table) return i === 1 ? { label: '상품 자세히 보기', link: post.linkUrl } : null
+  const item = d.sections[i].item
+  if (!item || d.sections.slice(i + 1).some((s) => s.item === item)) return null
+  const p = products(post).find((x) => x.code === item)
+  return p?.link ? { label: `${p.name} 자세히 보기`, link: p.link } : null
+}
+
+/** 비교표는 첫 섹션(결론) 뒤에 넣는다. */
+const TABLE_AFTER = 0
+
 function usePlaced(post: AffiliatePost, photos: MyPhoto[]): Placed[] {
   return useMemo(() => {
     const out: Placed[] = []
     post.draft?.sections.forEach((s) => {
       if (!s.photo) return
-      if (s.photo === 'P1') {
-        out.push({ no: out.length + 1, id: 'P1', src: post.product?.image ?? null, product: true, caption: '상품 대표 사진' })
+      if (s.photo.startsWith('P')) {
+        const p = products(post)[Number(s.photo.slice(1)) - 1]
+        out.push({ no: out.length + 1, id: s.photo, src: p?.image ?? null, product: true, caption: `${p?.name ?? '상품'} 대표 사진` })
       } else {
         const i = Number(s.photo.slice(1)) - 1
         out.push({ no: out.length + 1, id: s.photo, src: photos[i]?.url ?? null, product: false, caption: post.photoCaptions[i] || `내 사진 ${i + 1}` })
@@ -303,6 +371,7 @@ function PostCard({ post, photos, open, onToggle, onRemove, onRegenerate }: {
   const placed = usePlaced(post, photos)
   const [copied, setCopied] = useState<string | null>(null)
   const d = post.draft
+  const items = products(post)
   const flash = (k: string) => { setCopied(k); window.setTimeout(() => setCopied(null), 1800) }
   const photoOf = (id: string | null) => placed.find((p) => p.id === id)
 
@@ -316,9 +385,15 @@ function PostCard({ post, photos, open, onToggle, onRemove, onRegenerate }: {
       const ph = photoOf(s.photo)
       if (ph) parts.push(`[사진 ${ph.no}]`)
       parts.push(s.body, '')
-      if (i === 1) parts.push(`▶ 상품 자세히 보기: ${post.linkUrl}`, '')
+      if (d.table && i === TABLE_AFTER) {
+        d.table.forEach((r) => parts.push(`${r.label}: ${r.values.map((v, j) => `${items[j]?.name} ${v}`).join(' / ')}`))
+        parts.push('')
+      }
+      const l = linkAfter(post, d, i)
+      if (l) parts.push(`▶ ${l.label}: ${l.link}`, '')
     })
-    parts.push(`▶ 구매하러 가기: ${post.linkUrl}`, '', d.tags.map((t) => `#${t}`).join(' '))
+    if (!d.table) parts.push(`▶ 구매하러 가기: ${post.linkUrl}`, '')
+    parts.push(d.tags.map((t) => `#${t}`).join(' '))
     return parts.join('\n')
   }
 
@@ -326,16 +401,22 @@ function PostCard({ post, photos, open, onToggle, onRemove, onRegenerate }: {
     if (!d) return
     const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     const para = (s: string) => s.split(/\n\s*\n/).map((x) => `<p>${esc(x).replace(/\n/g, '<br>')}</p>`).join('')
-    const link = (label: string) => `<p><b>▶ ${label}</b><br><a href="${esc(post.linkUrl)}">${esc(post.linkUrl)}</a></p>`
+    const link = (label: string, url: string) => `<p><b>▶ ${esc(label)}</b><br><a href="${esc(url).replace(/"/g, '&quot;')}">${esc(url)}</a></p>`
     const html = [`<p><b>${esc(post.disclosure)}</b></p>`]
     d.sections.forEach((s, i) => {
       if (s.heading) html.push(`<h3>${esc(s.heading)}</h3>`)
       const ph = photoOf(s.photo)
       if (ph) html.push(`<p>[사진 ${ph.no}]</p>`)
       html.push(para(s.body))
-      if (i === 1) html.push(link('상품 자세히 보기'))
+      if (d.table && i === TABLE_AFTER) {
+        const tr = (tag: string, cells: string[]) => `<tr>${cells.map((c) => `<${tag}>${esc(c)}</${tag}>`).join('')}</tr>`
+        html.push(`<table border="1"><tbody>${tr('th', ['비교', ...items.map((p) => p.name)])}${d.table.map((r) => tr('td', [r.label, ...r.values])).join('')}</tbody></table>`)
+      }
+      const l = linkAfter(post, d, i)
+      if (l) html.push(link(l.label, l.link))
     })
-    html.push(link('구매하러 가기'), `<p>${esc(d.tags.map((t) => `#${t}`).join(' '))}</p>`)
+    if (!d.table) html.push(link('구매하러 가기', post.linkUrl))
+    html.push(`<p>${esc(d.tags.map((t) => `#${t}`).join(' '))}</p>`)
     try {
       await navigator.clipboard.write([new ClipboardItem({
         'text/html': new Blob([html.join('')], { type: 'text/html' }),
@@ -379,7 +460,7 @@ function PostCard({ post, photos, open, onToggle, onRemove, onRegenerate }: {
                 ? <Badge variant="outline" className="border-emerald-500 text-[10px] text-emerald-700">네이버 쇼핑 정보 확인됨</Badge>
                 : <Badge variant="outline" className="border-amber-500 text-[10px] text-amber-700">입력한 설명만으로 씀</Badge>)}
             </div>
-            <p className="text-xs text-muted-foreground">{post.productName} · {post.createdAt?.slice(0, 16).replace('T', ' ')}</p>
+            <p className="text-xs text-muted-foreground">{items.map((p) => p.name).join(' / ')} · {post.createdAt?.slice(0, 16).replace('T', ' ')}</p>
           </button>
           <div className="flex gap-1">
             <Button variant="ghost" size="icon" className="h-7 w-7" title="다시 쓰기" disabled={post.status === 'WRITING'} onClick={onRegenerate}><RefreshCw className="h-3.5 w-3.5" /></Button>
@@ -431,8 +512,10 @@ function PostCard({ post, photos, open, onToggle, onRemove, onRegenerate }: {
               <h3 className="text-lg font-semibold">{d.title}</h3>
               {d.sections.map((s, i) => {
                 const ph = photoOf(s.photo)
+                const l = linkAfter(post, d, i)
                 return (
-                  <section key={i} className="space-y-2">
+                  <Fragment key={i}>
+                  <section className="space-y-2">
                     {s.heading && <h4 className="font-semibold">■ {s.heading}</h4>}
                     {ph && (
                       <figure className="space-y-1">
@@ -443,11 +526,32 @@ function PostCard({ post, photos, open, onToggle, onRemove, onRegenerate }: {
                       </figure>
                     )}
                     {s.body.split(/\n\s*\n/).map((x, j) => <p key={j} className="whitespace-pre-line">{x}</p>)}
-                    {i === 1 && <p className="text-xs font-medium">▶ 상품 자세히 보기: <span className="break-all text-muted-foreground">{post.linkUrl}</span></p>}
+                    {l && <p className="text-xs font-medium">▶ {l.label}: <span className="break-all text-muted-foreground">{l.link}</span></p>}
                   </section>
+                  {d.table && i === TABLE_AFTER && (
+                    <div className="overflow-x-auto">
+                      <table className="w-full border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-muted">
+                            <th className="border px-2 py-1.5 text-left font-medium">비교</th>
+                            {items.map((p) => <th key={p.code} className="border px-2 py-1.5 text-left font-medium">{p.name}</th>)}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {d.table.map((r) => (
+                            <tr key={r.label}>
+                              <td className="border px-2 py-1.5 font-medium">{r.label}</td>
+                              {r.values.map((v, j) => <td key={j} className="border px-2 py-1.5">{v}</td>)}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                  </Fragment>
                 )
               })}
-              <p className="text-xs font-medium">▶ 구매하러 가기: <span className="break-all text-muted-foreground">{post.linkUrl}</span></p>
+              {!d.table && <p className="text-xs font-medium">▶ 구매하러 가기: <span className="break-all text-muted-foreground">{post.linkUrl}</span></p>}
               <p className="text-xs text-indigo-700">{d.tags.map((t) => `#${t}`).join(' ')}</p>
             </article>
           </div>
