@@ -1109,9 +1109,15 @@ export interface AffiliateShopItem {
   category: string | null
 }
 
-export interface AffiliateSection { heading: string; body: string; photo: string | null }
+export interface AffiliateSection { heading: string; body: string; photo: string | null; item?: string | null }
 
-export interface AffiliateDraft { title: string; tags: string[]; sections: AffiliateSection[]; summary: string }
+export interface AffiliateTableRow { label: string; values: string[] }
+
+export interface AffiliateCompareInput { productName: string; linkUrl: string | null; productNotes: string | null; review: string | null }
+
+export interface AffiliateCompareItem extends AffiliateCompareInput { product: AffiliateShopItem | null }
+
+export interface AffiliateDraft { title: string; tags: string[]; sections: AffiliateSection[]; summary: string; table?: AffiliateTableRow[] | null }
 
 export interface AffiliatePost {
   id: number
@@ -1121,6 +1127,7 @@ export interface AffiliatePost {
   status: 'WRITING' | 'DONE' | 'FAILED'
   error: string | null
   product: AffiliateShopItem | null
+  compareWith: AffiliateCompareItem[]
   draft: AffiliateDraft | null
   photoCaptions: string[]
   disclosure: string
@@ -1134,6 +1141,7 @@ export interface AffiliatePostRequest {
   review: string | null
   photoCaptions: string[]
   keyword: string | null
+  compareWith: AffiliateCompareInput[]
 }
 
 export interface AffiliateSettings { configured: boolean; clientId: string | null; verifiedAt: string | null }
